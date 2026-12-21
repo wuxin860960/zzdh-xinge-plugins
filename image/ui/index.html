@@ -87,10 +87,12 @@
     <label class="form-label">模型列表</label>
     <div class="form-control">
       <div class="update-row">
+        <button id="checkUpdateBtn" type="button">检查更新</button>
         <button id="refreshModelsBtn" type="button">刷新模型</button>
       </div>
       <div class="update-result" id="updateResult"></div>
-      <div class="hint-text">从 xingeapi.traesite.cn 拉取实时模型列表。已收录模型保留当前价格，新模型价格以站内为准。</div>
+      <div class="update-result" id="modelResult"></div>
+      <div class="hint-text">检查更新：从 GitHub 拉取插件新版本；刷新模型：从 xingeapi.traesite.cn 拉取实时模型列表，新模型价格以站内为准。</div>
       <input type="hidden" id="manifestUrlInput">
     </div>
   </div>
@@ -286,39 +288,89 @@
         (data && data.ok && data.content) ? data.content : '价格以站内为准，请谨慎辨别中转平台。';
     });
 
-    /* ===== 更新检查 ===== */
+    /* ===== 检查更新 ===== */
+    var checkUpdateBtn = document.getElementById('checkUpdateBtn');
     var _pendingUpdate = null;
+    checkUpdateBtn.addEventListener('click', function () {
+      checkUpdateBtn.disabled = true;
+      checkUpdateBtn.textContent = '检查中…';
+      updateResult.className = 'update-result info';
+      updateResult.textContent = '正在检查插件更新…';
+      PluginSDK.sendAction('check_update');
+    });
+    PluginSDK.onAction('check_update', function (data) {
+      checkUpdateBtn.disabled = false;
+      checkUpdateBtn.textContent = '检查更新';
+      if (!data || !data.ok) {
+        updateResult.className = 'update-result error';
+        updateResult.textContent = data ? (data.error || '检查更新失败') : '检查更新失败';
+        return;
+      }
+      if (!data.has_update) {
+        _pendingUpdate = null;
+        updateResult.className = 'update-result success';
+        updateResult.textContent = data.message || '已是最新版本';
+        return;
+      }
+      _pendingUpdate = data;
+      updateResult.className = 'update-result info';
+      updateResult.innerHTML = '发现新版本 v' + esc(data.remote_version) + '（当前 v' + esc(data.local_version) + '）' +
+        (data.changelog ? '<br>' + esc(data.changelog) : '') +
+        '<br><button class="confirm-btn" id="confirmUpdateBtn" type="button">立即更新</button>';
+      document.getElementById('confirmUpdateBtn').addEventListener('click', function () {
+        var btn = this;
+        btn.disabled = true;
+        btn.textContent = '更新中…';
+        updateResult.textContent = '正在下载更新包，请稍候…';
+        PluginSDK.sendAction('do_update', {
+          download_url: _pendingUpdate.download_url,
+          sha256: _pendingUpdate.sha256
+        });
+      });
+    });
+    PluginSDK.onAction('do_update', function (data) {
+      if (!data || !data.ok) {
+        updateResult.className = 'update-result error';
+        updateResult.textContent = data ? (data.error || '更新失败') : '更新失败';
+        return;
+      }
+      updateResult.className = 'update-result success';
+      updateResult.textContent = data.message || '更新成功，请重启字字动画';
+    });
+
+    /* ===== 刷新模型 ===== */
+    var modelResult = document.getElementById('modelResult');
     refreshModelsBtn.addEventListener('click', function () {
       refreshModelsBtn.disabled = true;
       refreshModelsBtn.textContent = '刷新中…';
-      updateResult.className = 'update-result info';
-      updateResult.textContent = '正在从 API 拉取模型列表…';
+      modelResult.className = 'update-result info';
+      modelResult.textContent = '正在从 API 拉取模型列表…';
       PluginSDK.sendAction('refresh_models');
     });
     PluginSDK.onAction('refresh_models', function (data) {
       refreshModelsBtn.disabled = false;
       refreshModelsBtn.textContent = '刷新模型';
       if (!data || !data.ok) {
-        updateResult.className = 'update-result error';
-        updateResult.textContent = data ? (data.error || '刷新失败') : '刷新失败';
+        modelResult.className = 'update-result error';
+        modelResult.textContent = data ? (data.error || '刷新失败') : '刷新失败';
         return;
       }
       var prev = modelSelect.value;
       MODEL_DB = {};
       (data.models || []).forEach(function (m) {
         MODEL_DB[m.name] = {
-          api: m.api || m.name, vendor: m.vendor || '站点模型',
-          price: m.price || 0, bill: m.bill || '站内价',
-          res: m.res || ['720P'], defRes: m.defRes || (m.res && m.res[0]) || '720P',
-          maxS: m.maxS || 30, defS: m.defS || 5,
-          ref: m.ref || '以站内为准', note: m.note || ''
+          api: m.api || m.name,
+          vendor: m.vendor || '站点模型',
+          price: m.price || 0,
+          priceType: m.bill || m.priceType || '次',
+          desc: m.desc || m.note || m.ref || '实时模型'
         };
       });
       initModelSelect();
       if (MODEL_DB[prev]) modelSelect.value = prev;
-      onModelChange();
-      updateResult.className = 'update-result success';
-      updateResult.textContent = '已刷新：共 ' + data.count + ' 个模型' +
+      updateModelParams();
+      modelResult.className = 'update-result success';
+      modelResult.textContent = '已同步 ' + data.count + ' 个可用模型' +
         (data.new_count ? '，其中 ' + data.new_count + ' 个新模型（价格以站内为准）' : '');
       scheduleSave(40);
     });
