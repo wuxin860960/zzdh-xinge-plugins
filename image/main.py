@@ -30,7 +30,7 @@ from io import BytesIO
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.2"
+_PLUGIN_VERSION = "2.0.3"
 _PLUGIN_ID = "image"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -708,6 +708,11 @@ def _check_update_available():
         return {'ok': True, 'has_update': False,
                 'message': f'当前版本 v{_PLUGIN_VERSION}，未配置更新清单地址，无需更新'}
     try:
+        # 破 CDN 缓存：追加/替换时间戳参数，确保每次检查拿到最新清单
+        sep = '&' if '?' in manifest_url else '?'
+        import re as _re
+        manifest_url = _re.sub(r'([?&])t=[^&]*', r'\1t=', manifest_url) if 't=' in manifest_url else manifest_url + sep + 't='
+        manifest_url = manifest_url + str(int(time.time()))
         resp = requests.get(manifest_url, timeout=20)
         resp.raise_for_status()
         info = resp.json()
