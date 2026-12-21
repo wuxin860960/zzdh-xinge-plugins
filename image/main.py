@@ -1,0 +1,784 @@
+# -*- coding: utf-8 -*-
+"""
+XinGeAPI 图片插件（字字动画）
+站点: https://xingeapi.traesite.cn
+接口: POST /v1/images/generations (OpenAI 兼容, 同步返回)
+鉴权: Authorization: Bearer sk-xinge-...
+
+设计参照字字动画官方推荐插件 nano_banana_plugin_geeknow：
+公告栏 + 注册链接 + 服务节点 + 更新检查 + 模型联动 + 超时/重试
++ SQLite 任务日志 + 实时日志 + 手动拉图 + 标准 SDK 契约。
+模型价格沿用本插件既有配置（未在 UI 改动价格显示）。
+"""
+import os
+import sys
+import re
+import json
+import time
+import base64
+import hashlib
+import logging
+import collections
+import sqlite3
+import shutil
+import threading
+import zipfile
+from pathlib import Path
+from datetime import datetime
+from io import BytesIO
+
+import requests
+
+_PLUGIN_FILE = __file__
+_PLUGIN_VERSION = "2.0.1"
+_PLUGIN_ID = "image"
+
+# sys.path: 兼容 _internal 目录结构导入 plugin_utils
+try:
+    sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+    from plugin_utils import load_plugin_config, update_plugin_param
+except Exception:
+    def _cfg_path(plugin_file):
+        p = Path(plugin_file)
+        try:
+            idx = p.parts.index('plugins')
+            root = Path(p.parts[0]) / Path(*p.parts[1:idx])
+            return root / 'user_resources' / 'plugins' / 'image_plugins' / p.parent.name / 'config.json'
+        except Exception:
+            return p.parent / 'config.json'
+
+    def load_plugin_config(plugin_file):
+        try:
+            cp = _cfg_path(plugin_file)
+            if cp.exists():
+                with open(cp, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+        except Exception:
+            pass
+        return {}
+
+    def update_plugin_param(plugin_file, key, value):
+        try:
+            cp = _cfg_path(plugin_file)
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            data = load_plugin_config(plugin_file)
+            data[key] = value
+            with open(cp, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f"[XinGe图片] 保存参数失败: {e}")
+
+# ==================== 常量 ====================
+_DEFAULT_BASE_URL = "https://xingeapi.traesite.cn"
+
+_BASE_URL_OPTIONS = [
+    ("主节点", "https://xingeapi.traesite.cn"),
+]
+_VALID_BASE_URLS = {url.rstrip('/') for _, url in _BASE_URL_OPTIONS}
+
+# 内置公告（无需外部 API，避免依赖中转站公告接口）
+_BUILTIN_ANNOUNCEMENT = (
+    "XinGeAPI 图片中转插件 · 价格以 xingeapi.traesite.cn 站内为准。"
+    "本插件为第三方工具，软件未与任何中转平台达成合作，不对任何中转平台的安全性负责，请谨慎辨别。"
+)
+
+# 图片模型库: 显示名 -> {api, vendor, price, resolution}（价格显示沿用现状）
+MODEL_DB = {
+    'gpt-image-2.6-sunburst-特价': {'api': 'gpt-image-2.6-sunburst-特价', 'vendor': 'OpenAI', 'price': 0.03, 'resolution': '1K/2K/4K 均一价'},
+    'gpt-image-2.6-flare-特价':    {'api': 'gpt-image-2.6-flare-特价',    'vendor': 'OpenAI', 'price': 0.03, 'resolution': '1K/2K/4K 均一价'},
+    'gpt-image-2.5-sunburst-特价': {'api': 'gpt-image-2.5-sunburst-特价', 'vendor': 'OpenAI', 'price': 0.03, 'resolution': '1K/2K/4K 均一价'},
+    'gpt-image-2.5-flare-特价':    {'api': 'gpt-image-2.5-flare-特价',    'vendor': 'OpenAI', 'price': 0.03, 'resolution': '1K/2K/4K 均一价'},
+    'gpt-image-2-特价':            {'api': 'gpt-image-2-特价',            'vendor': 'OpenAI', 'price': 0.03, 'resolution': '1K/2K/4K 均一价'},
+    's-gpt-image-2.6-sunburst':    {'api': 's-gpt-image-2.6-sunburst',    'vendor': 'OpenAI', 'price': 0.05, 'resolution': '1K ¥0.05 / 2K·4K ¥0.06'},
+    's-gpt-image-2.6-flare':       {'api': 's-gpt-image-2.6-flare',       'vendor': 'OpenAI', 'price': 0.05, 'resolution': '1K ¥0.05 / 2K·4K ¥0.06'},
+    's-gpt-image-2.5-sunburst':    {'api': 's-gpt-image-2.5-sunburst',    'vendor': 'OpenAI', 'price': 0.05, 'resolution': '1K ¥0.05 / 2K·4K ¥0.06'},
+    's-gpt-image-2.5-flare':       {'api': 's-gpt-image-2.5-flare',       'vendor': 'OpenAI', 'price': 0.05, 'resolution': '1K ¥0.05 / 2K·4K ¥0.06'},
+    's-gpt-image-2':               {'api': 's-gpt-image-2',               'vendor': 'OpenAI', 'price': 0.05, 'resolution': '1K ¥0.05 / 2K·4K ¥0.06'},
+}
+
+DEFAULT_MODEL = 'gpt-image-2.6-sunburst-特价'
+
+# 比例 -> size（OpenAI images 格式），同时传 aspect_ratio
+ASPECT_SIZE_MAP = {
+    '1:1': '1024x1024', '16:9': '1536x1024', '9:16': '1024x1536',
+    '4:3': '1024x768', '3:4': '768x1024', '2:3': '768x1152', '3:2': '1152x768',
+    '21:9': '1536x672',
+}
+
+_DEFAULT_PARAMS = {
+    'api_key': '',
+    'base_url': _DEFAULT_BASE_URL,
+    'model': DEFAULT_MODEL,
+    'aspect_ratio': '1:1',
+    'output_resolution': '1K',
+    'use_reference': True,
+    'request_timeout': 120,
+    'download_timeout': 300,
+    'retry_count': 2,
+    'update_manifest_url': '',
+}
+
+# ==================== 实时日志缓冲 ====================
+_log_buffer = collections.deque(maxlen=1000)
+_log_index = 0
+_log_lock = threading.Lock()
+
+
+class _BufferingHandler(logging.Handler):
+    def emit(self, record):
+        global _log_index
+        try:
+            msg = self.format(record)
+            with _log_lock:
+                _log_index += 1
+                _log_buffer.append({
+                    'index': _log_index,
+                    'time': datetime.fromtimestamp(record.created).strftime('%H:%M:%S'),
+                    'level': record.levelname,
+                    'message': msg,
+                })
+        except Exception:
+            self.handleError(record)
+
+
+def _setup_logging(name):
+    lg = logging.getLogger(name)
+    lg.setLevel(logging.INFO)
+    lg.handlers = []
+    fmt = logging.Formatter('[%(name)s] %(message)s')
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    lg.addHandler(sh)
+    bh = _BufferingHandler()
+    bh.setFormatter(fmt)
+    lg.addHandler(bh)
+    return lg
+
+
+_logger = _setup_logging("image.XinGeAPI")
+
+
+def _log(msg, level='INFO'):
+    up = str(level).upper()
+    if up == 'ERROR':
+        _logger.error(msg)
+    elif up == 'WARNING':
+        _logger.warning(msg)
+    else:
+        _logger.info(msg)
+
+
+def get_buffered_logs(since_index=0):
+    with _log_lock:
+        return [e for e in _log_buffer if e['index'] > since_index]
+
+
+# ==================== SQLite 任务日志 ====================
+_plugin_dir = Path(__file__).parent
+_TASK_LOG_DB_PATH = _plugin_dir / "xinge_image_task_logs.db"
+
+_STATUS_DISPLAY_MAP = {
+    'running': ('运行中', '#FFD600'),
+    'generated': ('生成成功', '#4CAF50'),
+    'success': ('下载成功', '#4CAF50'),
+    'manual_success': ('手动下载成功', '#4CAF50'),
+    'failed': ('生成失败', '#FF5252'),
+    'no_retry_error': ('生成失败', '#FF5252'),
+    'download_failed': ('下载失败', '#42A5F5'),
+    'manual_failed': ('下载失败', '#42A5F5'),
+}
+
+
+def _get_status_display(status_key):
+    status_key = (status_key or '').lower()
+    return _STATUS_DISPLAY_MAP.get(status_key, (status_key or '未知', '#FFFFFF'))
+
+
+def _init_task_log_db():
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS image_task_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT,
+                completed_at TEXT,
+                model_display TEXT,
+                model_name TEXT,
+                prompt TEXT,
+                aspect_ratio TEXT,
+                image_size TEXT,
+                reference_images TEXT,
+                base_url TEXT,
+                endpoint TEXT,
+                task_mode TEXT,
+                status TEXT,
+                image_url TEXT,
+                local_path TEXT,
+                error TEXT,
+                metadata TEXT
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_image_logs_status ON image_task_logs(status)")
+        conn.commit()
+    except Exception as err:
+        print(f"[TaskLog] 初始化数据库失败: {err}")
+    finally:
+        if 'conn' in locals():
+            conn.close()
+
+
+def _insert_task_log_entry(entry):
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO image_task_logs (
+                created_at, completed_at, model_display, model_name, prompt, aspect_ratio,
+                image_size, reference_images, base_url, endpoint, task_mode, status,
+                image_url, local_path, error, metadata
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            entry.get('created_at'), entry.get('completed_at'), entry.get('model_display'),
+            entry.get('model_name'), entry.get('prompt'), entry.get('aspect_ratio'),
+            entry.get('image_size'), entry.get('reference_images'), entry.get('base_url'),
+            entry.get('endpoint'), entry.get('task_mode'), entry.get('status'),
+            entry.get('image_url'), entry.get('local_path'), entry.get('error'),
+            entry.get('metadata'),
+        ))
+        conn.commit()
+        return cur.lastrowid
+    except Exception as err:
+        print(f"[TaskLog] 写入失败: {err}")
+    finally:
+        if 'conn' in locals():
+            conn.close()
+    return None
+
+
+def _update_task_log_entry(log_id, **fields):
+    if not fields or not log_id:
+        return
+    assignments = [f"{k} = ?" for k in fields]
+    values = list(fields.values()) + [log_id]
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        cur = conn.cursor()
+        cur.execute(f"UPDATE image_task_logs SET {', '.join(assignments)} WHERE id = ?", values)
+        conn.commit()
+    except Exception as err:
+        print(f"[TaskLog] 更新失败: {err}")
+    finally:
+        if 'conn' in locals():
+            conn.close()
+
+
+def _fetch_task_logs(limit=None, status_filter=None, task_ids=None, require_url=False):
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        query = "SELECT * FROM image_task_logs WHERE 1=1"
+        params = []
+        if status_filter:
+            ph = ','.join(['?'] * len(status_filter))
+            query += f" AND status IN ({ph})"
+            params.extend(status_filter)
+        if task_ids:
+            ph = ','.join(['?'] * len(task_ids))
+            query += f" AND id IN ({ph})"
+            params.extend(task_ids)
+        if require_url:
+            query += " AND image_url IS NOT NULL AND image_url != ''"
+        query += " ORDER BY id DESC"
+        if limit:
+            query += " LIMIT ?"
+            params.append(limit)
+        cur.execute(query, params)
+        return [dict(row) for row in cur.fetchall()]
+    except Exception as err:
+        print(f"[TaskLog] 查询失败: {err}")
+        return []
+    finally:
+        if 'conn' in locals():
+            conn.close()
+
+
+def get_recent_task_logs(limit=20, status=None):
+    return _fetch_task_logs(limit=limit, status_filter=[status] if status else None)
+
+
+def _log_task_result(ctx, status, image_url=None, local_path=None, error=None, log_id=None, completed=False):
+    fields = {'status': status}
+    if image_url is not None:
+        fields['image_url'] = image_url
+    if local_path is not None:
+        fields['local_path'] = local_path
+    if error is not None:
+        fields['error'] = str(error)[:1000]
+    if completed:
+        fields['completed_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    if log_id:
+        _update_task_log_entry(log_id, **fields)
+        return log_id
+    return _insert_task_log_entry({
+        'created_at': ctx.get('created_at') or datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'completed_at': fields.get('completed_at'),
+        'model_display': ctx.get('model_display'),
+        'model_name': ctx.get('model_name'),
+        'prompt': ctx.get('prompt'),
+        'aspect_ratio': ctx.get('aspect_ratio'),
+        'image_size': ctx.get('image_size'),
+        'reference_images': ctx.get('reference_images'),
+        'base_url': ctx.get('base_url'),
+        'endpoint': ctx.get('endpoint'),
+        'task_mode': ctx.get('task_mode'),
+        'status': status,
+        'image_url': image_url,
+        'local_path': local_path,
+        'error': fields.get('error'),
+        'metadata': ctx.get('metadata'),
+    })
+
+
+_init_task_log_db()
+
+_init = _DEFAULT_PARAMS.copy()
+_init.update(load_plugin_config(_PLUGIN_FILE))
+_key_status = '已设置' if _init.get('api_key') else '待UI加载'
+print(f"[XinGe图片] v{_PLUGIN_VERSION} 初始化完成, API Key: {_key_status}, Base URL: {_init.get('base_url', _DEFAULT_BASE_URL)}")
+
+
+# ==================== 工具函数 ====================
+def _normalize_base_url(url):
+    url = str(url or '').strip().rstrip('/')
+    if not url:
+        url = _DEFAULT_BASE_URL
+    for suffix in ('/v1', '/v1beta'):
+        if url.endswith(suffix):
+            url = url[:-len(suffix)]
+    return url
+
+
+def _mask(value):
+    v = str(value or '')
+    if len(v) <= 12:
+        return '***'
+    return v[:8] + '***' + v[-4:]
+
+
+def _cfg_params():
+    p = _DEFAULT_PARAMS.copy()
+    p.update(load_plugin_config(_PLUGIN_FILE))
+    return p
+
+
+IMAGE_PROXY = "https://imageproxy.zhongzhuan.chat/api/upload"
+
+
+def _upload_image_to_host(path, timeout=60):
+    try:
+        clean = str(path).split('?')[0]
+        if not os.path.exists(clean):
+            return None
+        with open(clean, 'rb') as f:
+            resp = requests.post(IMAGE_PROXY, files={'file': (os.path.basename(clean), f)}, timeout=timeout)
+        if resp.status_code == 200:
+            url = resp.json().get('url')
+            if url:
+                _log(f"[图床] 上传成功: {url}")
+                return url
+        _log(f"[图床] 上传返回 HTTP {resp.status_code}", 'WARNING')
+    except Exception as e:
+        _log(f"[图床] 上传失败: {e}", 'WARNING')
+    return None
+
+
+def _image_to_url(path):
+    if not path:
+        return None
+    s = str(path)
+    if s.startswith('http://') or s.startswith('https://'):
+        return s
+    return _upload_image_to_host(s)
+
+
+def _save_image_bytes(data, output_dir, viewer_index, suffix=''):
+    from PIL import Image
+    os.makedirs(output_dir, exist_ok=True)
+    img = Image.open(BytesIO(data))
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    path = str(Path(output_dir) / f"{int(viewer_index):04d}_xinge_{ts}{suffix}.png")
+    img.convert('RGB').save(path, 'PNG')
+    _log(f"图片已保存: {path}")
+    return path
+
+
+def _save_image_from_url(url, output_dir, viewer_index, timeout=300):
+    headers = {'User-Agent': 'Mozilla/5.0', 'Accept': 'image/*,*/*;q=0.8'}
+    resp = requests.get(url, headers=headers, timeout=timeout, stream=True)
+    if resp.status_code != 200:
+        raise Exception(f"图片下载失败 HTTP {resp.status_code}")
+    return _save_image_bytes(resp.content, output_dir, viewer_index)
+
+
+def _request_with_retry(method, url, max_retries=3, retry_delay=6, **kwargs):
+    for attempt in range(max_retries):
+        resp = method(url, **kwargs)
+        if resp.status_code == 429 and attempt < max_retries - 1:
+            wait = retry_delay * (attempt + 1)
+            _log(f"[429限流] 第{attempt + 1}次重试，等待{wait}秒", 'WARNING')
+            time.sleep(wait)
+            continue
+        return resp
+    return resp
+
+
+def _extract_images(data):
+    b64s, urls = [], []
+    candidates = []
+    if isinstance(data, dict):
+        for k in ('data', 'images', 'output', 'results'):
+            v = data.get(k)
+            if isinstance(v, list):
+                candidates.extend(v)
+            elif isinstance(v, dict):
+                candidates.append(v)
+        if not candidates:
+            candidates = [data]
+    elif isinstance(data, list):
+        candidates = data
+
+    for item in candidates:
+        if not isinstance(item, dict):
+            if isinstance(item, str) and item.startswith(('http://', 'https://')):
+                urls.append(item)
+            continue
+        for key in ('b64_json', 'base64', 'image'):
+            val = item.get(key)
+            if isinstance(val, str) and val and not val.startswith('http'):
+                b64s.append(val)
+                break
+        for key in ('url', 'image_url', 'image'):
+            val = item.get(key)
+            if isinstance(val, str) and val.startswith(('http://', 'https://')):
+                urls.append(val)
+                break
+
+    for item in candidates:
+        if isinstance(item, dict):
+            text = item.get('text') or item.get('content') or ''
+            if isinstance(text, str):
+                m = re.search(r'data:image/[\w.+-]+;base64,([A-Za-z0-9+/=]+)', text)
+                if m:
+                    b64s.append(m.group(1))
+                for u in re.findall(r'https?://[^\s)\]"\']+', text):
+                    if any(ext in u for ext in ('.png', '.jpg', '.jpeg', '.webp')):
+                        urls.append(u)
+    return b64s, urls
+
+
+# ==================== 必需函数 ====================
+def get_info():
+    return {
+        "name": "XinGeAPI 图片",
+        "description": ("XinGeAPI 生图：gpt-image-2.6/2.5 系列，1K/2K/4K，文生图+图生图，¥0.03/次起\n"
+                        "注意：软件未与任何中转平台达成合作，不对任何中转平台的安全性负责，请谨慎辨别。"),
+        "version": _PLUGIN_VERSION,
+        "author": "xingeapi.traesite.cn",
+    }
+
+
+def get_params():
+    return _cfg_params()
+
+
+def generate(context):
+    prompt = context.get('prompt', '') or ''
+    negative_prompt = context.get('negative_prompt', '') or ''
+    reference_images = context.get('reference_images', {}) or {}
+    output_dir = context.get('output_dir', '') or context.get('project_path', '.') or '.'
+    progress_cb = context.get('progress_callback')
+    viewer_index = context.get('viewer_index', 0)
+
+    cfg = _cfg_params()
+    pp = context.get('plugin_params') or {}
+    params = dict(cfg)
+    for k in ('api_key', 'base_url', 'model', 'aspect_ratio', 'output_resolution',
+              'use_reference', 'request_timeout', 'download_timeout', 'retry_count'):
+        if k not in pp or pp[k] in (None, ''):
+            pp[k] = params.get(k, _DEFAULT_PARAMS.get(k))
+        params[k] = pp[k]
+    # 兼容旧键 timeout
+    if not params.get('request_timeout'):
+        params['request_timeout'] = params.get('timeout') or 120
+
+    api_key = str(params.get('api_key', '')).strip()
+    if not api_key:
+        raise Exception("PLUGIN_ERROR:::API Key 未设置，请在插件设置中填写 XinGeAPI 密钥（sk-xinge-...）")
+
+    base_url = _normalize_base_url(params.get('base_url'))
+    model_name = str(params.get('model') or DEFAULT_MODEL).strip()
+    if model_name not in MODEL_DB:
+        model_name = DEFAULT_MODEL
+    api_model = MODEL_DB[model_name]['api']
+
+    aspect = str(params.get('aspect_ratio') or '1:1').strip()
+    size = ASPECT_SIZE_MAP.get(aspect, '1024x1024')
+    output_res = str(params.get('output_resolution') or '1K').strip()
+    use_ref = str(params.get('use_reference', True)).lower() not in ('false', '0', 'no', '')
+    timeout = int(params.get('request_timeout') or 120)
+    dl_timeout = int(params.get('download_timeout') or 300)
+    retries = max(1, min(10, int(params.get('retry_count') or 2)))
+
+    full_prompt = prompt
+    if negative_prompt:
+        full_prompt = f"{prompt}\n避免: {negative_prompt}"
+
+    log_ctx = {
+        'created_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'model_display': model_name,
+        'model_name': api_model,
+        'prompt': full_prompt[:1000],
+        'aspect_ratio': aspect,
+        'image_size': f"{output_res}/{size}",
+        'reference_images': json.dumps(reference_images, ensure_ascii=False, default=str)[:2000] if reference_images else None,
+        'base_url': base_url,
+        'endpoint': '/v1/images/generations',
+        'task_mode': '图生图' if use_ref else '文生图',
+        'metadata': json.dumps({'price': MODEL_DB[model_name]['price'], 'resolution': MODEL_DB[model_name]['resolution']}, ensure_ascii=False),
+    }
+    log_id = _log_task_result(log_ctx, 'running')
+    _log(f"[{model_name}] ¥{MODEL_DB[model_name]['price']}/次 · {MODEL_DB[model_name]['resolution']} · 任务#{log_id}")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "ZZDH-XinGeImage/2.0",
+    }
+    payload = {
+        "model": api_model,
+        "prompt": full_prompt,
+        "size": size,
+        "aspect_ratio": aspect,
+        "output_resolution": output_res,
+    }
+
+    try:
+        # 图生图：参考图 -> 公网 https 链接
+        ref_urls = []
+        if use_ref and reference_images:
+            vals = []
+            if isinstance(reference_images, dict):
+                if '参考图片MAP' in reference_images:
+                    m = reference_images.get('参考图片MAP') or {}
+                    if isinstance(m, dict):
+                        vals = [v for _, v in sorted(m.items(), key=lambda x: str(x[0]))]
+                else:
+                    vals = [v for _, v in sorted(reference_images.items(), key=lambda x: str(x[0]))]
+            elif isinstance(reference_images, list):
+                vals = reference_images
+            for v in vals:
+                u = _image_to_url(v)
+                if u:
+                    ref_urls.append(u)
+            if ref_urls:
+                payload['image'] = ref_urls[0] if len(ref_urls) == 1 else ref_urls
+                payload['image_urls'] = ref_urls
+                _log(f"图生图参考素材 {len(ref_urls)} 张（已转公网链接）")
+
+        if progress_cb:
+            progress_cb("提交生图请求")
+        _log(f"请求 {base_url}/v1/images/generations model={api_model} size={size} res={output_res}")
+
+        try:
+            resp = _request_with_retry(
+                requests.post, f"{base_url}/v1/images/generations",
+                headers=headers, json=payload, timeout=timeout,
+                max_retries=retries,
+            )
+        except Exception as e:
+            raise Exception(f"PLUGIN_ERROR:::请求失败: {e}")
+
+        if resp.status_code != 200:
+            body = resp.text[:500]
+            _log(f"HTTP {resp.status_code}: {body}", 'ERROR')
+            if resp.status_code == 401:
+                raise Exception("PLUGIN_ERROR:::API Key 无效/过期/额度用尽（HTTP 401）")
+            if resp.status_code == 402:
+                raise Exception("PLUGIN_ERROR:::账户余额不足（HTTP 402）")
+            if resp.status_code == 403:
+                raise Exception("PLUGIN_ERROR:::无权限：IP白名单/模型范围/分组限制（HTTP 403）")
+            if resp.status_code == 400:
+                raise Exception(f"NO_RETRY:::参数错误（HTTP 400）: {body}")
+            raise Exception(f"API 返回 HTTP {resp.status_code}: {body}")
+
+        cost = resp.headers.get('X-Xinge-Cost', '')
+        if cost:
+            _log(f"本次费用: ¥{cost}")
+
+        try:
+            data = resp.json()
+        except Exception:
+            raise Exception("NO_RETRY:::API 返回的不是合法 JSON")
+
+        if isinstance(data, dict) and data.get('error'):
+            err = data['error']
+            msg = err.get('message') if isinstance(err, dict) else str(err)
+            raise Exception(f"NO_RETRY:::API 错误: {msg}")
+
+        b64s, urls = _extract_images(data)
+        _log(f"解析结果: base64={len(b64s)} url={len(urls)}")
+        if not b64s and not urls:
+            raise Exception("NO_RETRY:::API 未返回有效图片")
+
+        all_urls = urls[:]
+        if progress_cb:
+            progress_cb("下载图片", 80)
+
+        results = []
+        for b64 in b64s:
+            try:
+                results.append(_save_image_bytes(base64.b64decode(b64), output_dir, viewer_index))
+            except Exception as e:
+                _log(f"base64 图片保存失败: {e}", 'WARNING')
+        for u in urls:
+            try:
+                results.append(_save_image_from_url(u, output_dir, viewer_index, timeout=dl_timeout))
+            except Exception as e:
+                _log(f"URL 图片下载失败: {e}", 'WARNING')
+
+        if not results:
+            raise Exception("NO_RETRY:::图片下载/解码全部失败")
+
+        _log_task_result(log_ctx, 'success', image_url=(all_urls[0] if all_urls else None),
+                         local_path=results[0], log_id=log_id, completed=True)
+        if progress_cb:
+            progress_cb("完成", 100)
+        _log(f"生成完成，共 {len(results)} 张 · 任务#{log_id}")
+        return results
+
+    except Exception as e:
+        msg = str(e)
+        status = 'no_retry_error' if msg.startswith('NO_RETRY:::') else 'failed'
+        _log_task_result(log_ctx, status, error=msg, log_id=log_id, completed=True)
+        raise
+
+
+def download_images_from_logs(task_ids=None, status_filter=None, output_dir=None, limit=None, download_timeout=300):
+    logs = _fetch_task_logs(limit=limit, status_filter=status_filter, task_ids=task_ids, require_url=True)
+    if not logs:
+        return []
+    out = output_dir or str(_plugin_dir / "downloads")
+    os.makedirs(out, exist_ok=True)
+    results = []
+    for log in logs:
+        lid = log.get('id')
+        url = log.get('image_url')
+        try:
+            path = _save_image_from_url(url, out, lid)
+            _update_task_log_entry(lid, status='manual_success', local_path=path,
+                                   completed_at=datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+            results.append({'id': lid, 'status': 'success', 'message': path})
+        except Exception as e:
+            _update_task_log_entry(lid, status='manual_failed', error=str(e)[:500])
+            results.append({'id': lid, 'status': 'failed', 'message': str(e)})
+    return results
+
+
+def _compute_sha256(file_path):
+    h = hashlib.sha256()
+    with open(file_path, 'rb') as f:
+        for chunk in iter(lambda: f.read(8192), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _parse_version(text):
+    return [int(x) for x in re.findall(r'\d+', str(text or ''))]
+
+
+def _is_newer_version(remote, local):
+    return _parse_version(remote) > _parse_version(local)
+
+
+def _check_update_available():
+    manifest_url = str(_cfg_params().get('update_manifest_url') or '').strip()
+    if not manifest_url:
+        return {'ok': True, 'has_update': False,
+                'message': f'当前版本 v{_PLUGIN_VERSION}，未配置更新清单地址，无需更新'}
+    try:
+        resp = requests.get(manifest_url, timeout=20)
+        resp.raise_for_status()
+        info = resp.json()
+        remote = str(info.get('version') or '')
+        if not remote:
+            return {'ok': False, 'error': '更新清单缺少 version 字段'}
+        if _is_newer_version(remote, _PLUGIN_VERSION):
+            return {'ok': True, 'has_update': True, 'local_version': _PLUGIN_VERSION,
+                    'remote_version': remote, 'changelog': info.get('changelog', ''),
+                    'download_url': info.get('download_url', ''), 'sha256': info.get('sha256', '')}
+        return {'ok': True, 'has_update': False,
+                'message': f'已是最新版本 v{_PLUGIN_VERSION}'}
+    except Exception as e:
+        return {'ok': False, 'error': f'检查更新失败: {e}'}
+
+
+def _execute_update(download_url, expected_sha256=''):
+    if not download_url:
+        return {'ok': False, 'error': '更新清单未提供下载地址'}
+    tmp_zip = _plugin_dir / "_xinge_update_tmp.zip"
+    try:
+        resp = requests.get(download_url, timeout=180, stream=True)
+        resp.raise_for_status()
+        with open(tmp_zip, 'wb') as f:
+            for chunk in resp.iter_content(8192):
+                if chunk:
+                    f.write(chunk)
+        if expected_sha256 and _compute_sha256(tmp_zip).lower() != str(expected_sha256).lower():
+            return {'ok': False, 'error': '更新包 SHA256 校验失败'}
+        with zipfile.ZipFile(tmp_zip) as zf:
+            zf.extractall(str(_plugin_dir))
+        return {'ok': True, 'message': '更新成功，请重启字字动画'}
+    except Exception as e:
+        return {'ok': False, 'error': f'更新失败: {e}'}
+    finally:
+        try:
+            if tmp_zip.exists():
+                tmp_zip.unlink()
+        except Exception:
+            pass
+
+
+def handle_action(action, data=None):
+    if data is None:
+        data = {}
+    if action == 'open_live_logs':
+        return {'ok': True, 'open_page': 'live_log.html'}
+    elif action == 'open_task_logs':
+        return {'ok': True, 'open_page': 'task_log.html'}
+    elif action == 'get_task_logs':
+        logs = get_recent_task_logs(limit=int(data.get('limit', 200)), status=data.get('status'))
+        for log in logs:
+            display, color = _get_status_display(log.get('status', ''))
+            log['status_display'] = display
+            log['status_color'] = color
+        return {'ok': True, 'logs': logs}
+    elif action == 'download_images':
+        task_ids = data.get('task_ids', [])
+        if not task_ids:
+            return {'ok': False, 'error': '未选择任务'}
+        return {'ok': True, 'results': download_images_from_logs(task_ids=task_ids)}
+    elif action == 'get_logs':
+        return {'ok': True, 'logs': get_buffered_logs(data.get('since_index', 0))}
+    elif action == 'get_announcement':
+        return {'ok': True, 'content': _BUILTIN_ANNOUNCEMENT}
+    elif action == 'get_models':
+        return {'models': [{'name': k, **v} for k, v in MODEL_DB.items()]}
+    elif action == 'get_defaults':
+        return {'ok': True, 'params': _DEFAULT_PARAMS}
+    elif action == 'check_update':
+        return _check_update_available()
+    elif action == 'do_update':
+        return _execute_update(data.get('download_url', ''), data.get('sha256', ''))
+    return {'ok': False, 'error': f'未知动作: {action}'}
