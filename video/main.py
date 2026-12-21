@@ -29,7 +29,7 @@ from datetime import datetime
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.5"
+_PLUGIN_VERSION = "2.0.6"
 _PLUGIN_ID = "video"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -829,19 +829,19 @@ def _is_newer_version(remote, local):
     return _parse_version(remote) > _parse_version(local)
 
 
-def _fetch_with_retry(url, timeouts=(25, 40, 60)):
-    """带递增超时的 GET，返回 response；全部失败抛最后一个异常。"""
+def _fetch_with_retry(url, timeouts=(10, 10)):
+    """短超时多次重试；返回 response，全部失败抛最后一个异常。"""
     last = None
     for i, to in enumerate(timeouts):
         try:
             r = requests.get(url, timeout=to,
-                             headers={'User-Agent': 'ZZDH-XinGe-Plugin/2.0'})
+                             headers={'User-Agent': 'ZZDH-XinGe-Plugin/2.6'})
             r.raise_for_status()
             return r
         except Exception as e:
             last = e
             if i < len(timeouts) - 1:
-                time.sleep(1 + i)
+                time.sleep(0.4)
     raise last
 
 
@@ -855,16 +855,72 @@ def _contents_api_url(raw_url):
     return ''
 
 
-def _fetch_manifest(url):
-    """优先 raw 直链，失败走 api.github.com contents 兜底（base64 解码）。"""
+def _decode_contents_json(resp):
+    """api.github.com contents 返回 base64；raw 返回原文。统一解析为 dict。"""
     try:
-        return _fetch_with_retry(url, (20, 35, 50)).json()
+        obj = resp.json()
+        if isinstance(obj, dict) and 'content' in obj and obj.get('encoding') == 'base64':
+            return json.loads(base64.b64decode(obj['content']).decode('utf-8'))
+        return obj
     except Exception:
-        api = _contents_api_url(url)
-        if not api:
-            raise
-        obj = _fetch_with_retry(api, (25, 40)).json()
-        return json.loads(base64.b64decode(obj['content']).decode('utf-8'))
+        return json.loads(resp.text)
+
+
+def _fetch_manifest(url):
+    """并发竞速：raw 直链 与 api.github.com 同时发，谁先成功用谁。
+    一轮失败后再并发重试一轮。最坏约 20 秒，正常 2-5 秒。"""
+    api = _contents_api_url(url)
+    candidates = [url] + ([api] if api else [])
+    for _round in range(2):
+        results = [None] * len(candidates)
+        errors = []
+
+        def _worker(idx, u):
+            try:
+                results[idx] = _decode_contents_json(
+                    _fetch_with_retry(u, (10,)))
+            except Exception as e:
+                errors.append(e)
+
+        threads = [threading.Thread(target=_worker, args=(i, u), daemon=True)
+                   for i, u in enumerate(candidates)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=12)
+        for r in results:
+            if isinstance(r, dict) and r.get('version'):
+                return r
+    raise errors[0] if errors else RuntimeError('更新清单获取失败')
+
+
+def _fetch_models_from_api():
+    """调站点 GET /v1/models 拉实时模型列表。返回 (id列表, 错误信息)。"""
+    params = _cfg_params() if '_cfg_params' in globals() else get_params()
+    key = str(params.get('api_key') or '').strip()
+    base = str(params.get('base_url') or _DEFAULT_BASE_URL).strip().rstrip('/')
+    if not key:
+        return None, '请先填写 API Key'
+    try:
+        resp = requests.get(
+            base + '/v1/models',
+            headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
+            timeout=25,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        rows = data.get('data') if isinstance(data, dict) else data
+        ids = []
+        for row in (rows or []):
+            mid = row.get('id') if isinstance(row, dict) else str(row)
+            if mid:
+                ids.append(str(mid))
+        if not ids:
+            return None, '接口未返回模型列表'
+        return ids, None
+    except Exception as e:
+        return None, f'拉取模型失败: {e}'
+
 
 
 def _check_update_available():
@@ -946,6 +1002,26 @@ def handle_action(action, data=None):
         return {'ok': True, 'content': _BUILTIN_ANNOUNCEMENT}
     elif action == 'get_models':
         return {'models': [{'name': k, **v} for k, v in MODEL_DB.items()]}
+    elif action == 'refresh_models':
+        ids, err = _fetch_models_from_api()
+        if err:
+            return {'ok': False, 'error': err}
+        known = MODEL_DB
+        models = []
+        for mid in ids:
+            cfg = known.get(mid)
+            if cfg:
+                row = {'name': mid, 'api': cfg.get('api', mid)}
+                row.update({k: v for k, v in cfg.items() if k != 'api'})
+                row['source'] = 'known'
+            else:
+                row = {'name': mid, 'api': mid, 'vendor': '站点模型', 'price': 0,
+                       'bill': '站内价', 'res': ['720P'], 'defRes': '720P',
+                       'maxS': 30, 'defS': 5, 'ref': '以站内说明为准',
+                       'note': '新模型·价格以站内为准', 'source': 'api'}
+            models.append(row)
+        return {'ok': True, 'models': models, 'count': len(models),
+                'new_count': sum(1 for m in models if m.get('source') == 'api')}
     elif action == 'get_defaults':
         return {'ok': True, 'params': _DEFAULT_PARAMS}
     elif action == 'check_update':
