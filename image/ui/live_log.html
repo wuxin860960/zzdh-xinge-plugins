@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>实时日志</title>
+  <link rel="stylesheet" href="../../../plugin-sdk.css">
+  <style>
+    body { padding: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+    .header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--border-color); flex-shrink: 0; }
+    .header h3 { margin: 0; }
+    .header .spacer { flex: 1; }
+    .header label { font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 4px; cursor: pointer; }
+    .header .status { font-size: 11px; color: var(--text-muted); }
+    .log-container { flex: 1; overflow-y: auto; padding: 8px 16px; font-family: "Consolas", "Courier New", monospace; font-size: 12px; line-height: 1.7; }
+    .log-entry { white-space: pre-wrap; word-break: break-all; padding: 1px 0; }
+    .log-time { color: var(--text-muted); margin-right: 8px; }
+    .log-level-ERROR { color: #ff5252; }
+    .log-level-WARNING { color: #ffc107; }
+    .log-level-INFO { color: #81c784; }
+    .log-level-DEBUG { color: #90caf9; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h3>实时日志 · XinGeAPI 图片</h3>
+    <span class="spacer"></span>
+    <span class="status" id="status"></span>
+    <label><input type="checkbox" id="autoScroll" checked> 自动滚动</label>
+    <button id="clearBtn" type="button">清空</button>
+  </div>
+  <div class="log-container" id="logContainer"></div>
+  <script src="../../../plugin-sdk.js"></script>
+  <script>
+    var api = window.PluginAPI || (window.parent && window.parent.PluginAPI) || null;
+    // 弹窗优先用 opener 桥接（与 task_log 一致），否则用 PluginSDK.sendAction
+    function sendAction(action, data) {
+      if (window.opener) {
+        window.opener.postMessage({ __typetale_plugin: true, type: 'plugin_action', action: action, data: data || {} }, '*');
+      } else if (window.PluginSDK) {
+        window.PluginSDK.sendAction(action, data || {});
+      }
+    }
+    var handlers = {};
+    function onAction(action, cb) { (handlers[action] = handlers[action] || []).push(cb); }
+    window.addEventListener('message', function (evt) {
+      var d = evt.data;
+      if (!d || d.__typetale_plugin !== true || d.type !== 'action') return;
+      var cbs = handlers[d.action];
+      if (cbs) cbs.forEach(function (cb) { try { cb(d.data) } catch (e) { console.error(e) } });
+    });
+    // 若宿主未提供 opener 桥接，退化为直接轮询 SDK
+    if (window.PluginSDK && window.PluginSDK.onAction) window.PluginSDK.onAction('get_logs', function (data) { handleLogs(data); });
+
+    var logContainer = document.getElementById('logContainer');
+    var autoScroll = document.getElementById('autoScroll');
+    var statusEl = document.getElementById('status');
+    var sinceIndex = 0, timer = null, totalCount = 0;
+
+    document.getElementById('clearBtn').addEventListener('click', function () {
+      logContainer.innerHTML = ''; totalCount = 0; statusEl.textContent = '';
+    });
+    function poll() { sendAction('get_logs', { since_index: sinceIndex }); }
+    onAction('get_logs', handleLogs);
+    function handleLogs(data) {
+      if (!data) return;
+      if (!data.ok) { statusEl.textContent = '错误: ' + (data.error || '未知错误'); return; }
+      var logs = data.logs || (data.entries || []);
+      if (!logs.length) { if (totalCount === 0) statusEl.textContent = '等待日志… (生成图片时会产生日志)'; return; }
+      var frag = document.createDocumentFragment();
+      for (var i = 0; i < logs.length; i++) {
+        var e = logs[i];
+        if (e.index > sinceIndex) sinceIndex = e.index;
+        totalCount++;
+        var div = document.createElement('div');
+        div.className = 'log-entry';
+        div.innerHTML = '<span class="log-time">' + esc(e.time) + '</span>' +
+          '<span class="log-level-' + e.level + '">' + esc(e.message) + '</span>';
+        frag.appendChild(div);
+      }
+      logContainer.appendChild(frag);
+      statusEl.textContent = '共 ' + totalCount + ' 条 (缓冲索引: ' + sinceIndex + ')';
+      if (autoScroll.checked) logContainer.scrollTop = logContainer.scrollHeight;
+    }
+    function esc(text) { var d = document.createElement('div'); d.textContent = text || ''; return d.innerHTML; }
+    poll();
+    timer = setInterval(poll, 2000);
+    window.addEventListener('beforeunload', function () { if (timer) clearInterval(timer); });
+  </script>
+</body>
+</html>
