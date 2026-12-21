@@ -1,0 +1,905 @@
+# -*- coding: utf-8 -*-
+"""
+XinGeAPI 视频插件（字字动画）
+站点: https://xingeapi.traesite.cn
+接口: POST /v1/videos -> GET /v1/videos/{id} -> GET /v1/videos/{id}/content
+鉴权: Authorization: Bearer sk-xinge-...
+统一端点，31 个视频模型共用一套参数；参考素材用公网 https 链接，提示词 @Image1 指代
+
+设计参照字字动画官方推荐插件 video_plugin_geeknow：
+公告栏 + 注册链接 + 服务节点 + 更新检查 + 模型联动 + 超时/重试
++ SQLite 任务日志 + 实时日志 + 手动拉片 + 标准 SDK 契约。
+模型价格沿用本插件既有配置（未在 UI 改动价格显示）。
+"""
+import os
+import sys
+import re
+import json
+import time
+import logging
+import collections
+import sqlite3
+import hashlib
+import threading
+import zipfile
+from pathlib import Path
+from datetime import datetime
+
+import requests
+
+_PLUGIN_FILE = __file__
+_PLUGIN_VERSION = "2.0.1"
+_PLUGIN_ID = "video"
+
+# sys.path: 兼容 _internal 目录结构导入 plugin_utils
+try:
+    sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+    from plugin_utils import load_plugin_config, update_plugin_param
+except Exception:
+    def _cfg_path(plugin_file):
+        p = Path(plugin_file)
+        try:
+            idx = p.parts.index('plugins')
+            root = Path(p.parts[0]) / Path(*p.parts[1:idx])
+            return root / 'user_resources' / 'plugins' / 'video_plugins' / p.parent.name / 'config.json'
+        except Exception:
+            return p.parent / 'config.json'
+
+    def load_plugin_config(plugin_file):
+        try:
+            cp = _cfg_path(plugin_file)
+            if cp.exists():
+                with open(cp, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+        except Exception:
+            pass
+        return {}
+
+    def update_plugin_param(plugin_file, key, value):
+        try:
+            cp = _cfg_path(plugin_file)
+            cp.parent.mkdir(parents=True, exist_ok=True)
+            data = load_plugin_config(plugin_file)
+            data[key] = value
+            with open(cp, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f"[XinGe视频] 保存参数失败: {e}")
+
+# ==================== 常量 ====================
+_DEFAULT_BASE_URL = "https://xingeapi.traesite.cn"
+_BASE_URL_OPTIONS = [
+    ("主节点", "https://xingeapi.traesite.cn"),
+]
+_BUILTIN_ANNOUNCEMENT = (
+    "XinGeAPI 视频中转插件 · 价格以 xingeapi.traesite.cn 站内为准，失败任务经服务方确认后自动退款。"
+    "建议 API Key 不设额度上限，否则额度耗尽后旧任务也无法查询/下载。"
+    "本插件为第三方工具，软件未与任何中转平台达成合作，不对任何中转平台的安全性负责，请谨慎辨别。"
+)
+
+# 视频模型库: 显示名 -> 参数（价格显示沿用现状）
+# res: 支持的清晰度; maxS: 最长秒数; bill: 计费描述; ref: 参考素材能力
+MODEL_DB = {
+    # --- Seedance 2.6 ---
+    'Seedance2.6-1005-flash': {'api':'Seedance2.6-1005-flash', 'vendor':'Seedance', 'price':3.39, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'10图5音频', 'note':'3元/次 按条计费'},
+    'Seedance2.6-flash':      {'api':'Seedance2.6-flash',      'vendor':'Seedance', 'price':0.10, 'bill':'按秒', 'res':['720P','1080P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'多图参考', 'note':'0.1-0.4/秒'},
+    'Sseedance-2.6':          {'api':'Sseedance-2.6',          'vendor':'Seedance', 'price':0.40, 'bill':'按秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':'有视频参考加0.5/秒'},
+    # --- Seedance 2.5 ---
+    'Seedance2.5-QUAN':       {'api':'Seedance2.5-QUAN',       'vendor':'Seedance', 'price':0.20, 'bill':'按秒', 'res':['480P','720P','1080P','4K'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10视10音', 'note':'全分辨率 0.2-0.4/秒'},
+    'Seedance2.5-flash-C':    {'api':'Seedance2.5-flash-C',    'vendor':'Seedance', 'price':3.96, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'10图5音5视', 'note':'3.5元/次'},
+    'Seedance2.5-5Y':         {'api':'Seedance2.5-5Y',         'vendor':'Seedance', 'price':5.66, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':'原生人脸 5元/次'},
+    'Seedance2.5-480':        {'api':'Seedance2.5-480',        'vendor':'Seedance', 'price':4.53, 'bill':'按条', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':'4元/次'},
+    'Seedance2.5-FLS':        {'api':'Seedance2.5-FLS',        'vendor':'Seedance', 'price':5.09, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':'4.5元/次'},
+    'seedance-2.5-flash-480p':{'api':'seedance-2.5-flash-480p','vendor':'Seedance', 'price':0.10, 'bill':'按秒', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'10图5音频', 'note':'0.15/秒'},
+    'seedance-2.5-flash-720p':{'api':'seedance-2.5-flash-720p','vendor':'Seedance', 'price':0.30, 'bill':'按秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':'0.28/秒'},
+    'seedance-2.5-YZ':        {'api':'seedance-2.5-YZ',        'vendor':'Seedance', 'price':0.40, 'bill':'按秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'多图参考', 'note':''},
+    'sd-2.5-480p':            {'api':'sd-2.5-480p',            'vendor':'Seedance', 'price':0.20, 'bill':'按秒', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'30图', 'note':'0.22/秒'},
+    'sd-2.5-flash-480p':      {'api':'sd-2.5-flash-480p',      'vendor':'Seedance', 'price':0.10, 'bill':'按秒', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':'0.14/秒'},
+    'my-2.5-quan':            {'api':'my-2.5-quan',            'vendor':'Seedance', 'price':0.20, 'bill':'按秒', 'res':['480P','720P','1080P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':'多分辨率'},
+    'dr-2.5-m-720p':          {'api':'dr-2.5-m-720p',          'vendor':'Seedance', 'price':0.40, 'bill':'按秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图', 'note':''},
+    'ml-2.5-t-720p':          {'api':'ml-2.5-t-720p',          'vendor':'Seedance', 'price':6.79, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':'原生人脸 6元/次'},
+    'j-2.5-720':              {'api':'j-2.5-720',              'vendor':'Seedance', 'price':5.66, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':'5元/次'},
+    'mj-2.5-m1-720p':         {'api':'mj-2.5-m1-720p',         'vendor':'Seedance', 'price':0.40, 'bill':'按秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':'不卡脸'},
+    'mj-2.6-m':               {'api':'mj-2.6-m',               'vendor':'Seedance', 'price':0.40, 'bill':'按秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
+    'xinghe-2.5-5Y':          {'api':'xinghe-2.5-5Y',          'vendor':'Seedance', 'price':5.66, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':'原生人脸 5元/次'},
+    # --- Seedance 2.0 ---
+    'Seedance2.0-933':        {'api':'Seedance2.0-933',        'vendor':'Seedance', 'price':0.16, 'bill':'按秒', 'res':['480P','720P','1080P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图3音3视', 'note':'0.1-0.33/秒'},
+    'Seedance2.0-fast2':      {'api':'Seedance2.0-fast2',      'vendor':'Seedance', 'price':1.10, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':'1元/次'},
+    'Seedance-2.0-mini':      {'api':'Seedance-2.0-mini',      'vendor':'Seedance', 'price':0.50, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':'0.5元/次'},
+    's-2.0-t-720p':           {'api':'s-2.0-t-720p',           'vendor':'Seedance', 'price':3.39, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':'满血933原生人脸 3元/次'},
+    '2.0mini-t-720p':         {'api':'2.0mini-t-720p',         'vendor':'Seedance', 'price':1.40, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':'1.3元/次'},
+    'xinghe2.0-1.2':          {'api':'xinghe2.0-1.2',          'vendor':'Seedance', 'price':1.30, 'bill':'按条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':'不卡脸 1.2元/次'},
+    'xinyao-2.0-720p-TJ':     {'api':'xinyao-2.0-720p-TJ',     'vendor':'Seedance', 'price':0.20, 'bill':'按秒', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图3音频', 'note':'不卡脸'},
+    # --- MiniMax ---
+    'Minimax-H3':             {'api':'Minimax-H3',             'vendor':'MiniMax', 'price':0.07, 'bill':'按秒', 'res':['768P'], 'defRes':'768P', 'maxS':15, 'defS':5, 'ref':'9图3音频', 'note':'参考素材≤50M'},
+    'Minimax-H3-new':         {'api':'Minimax-H3-new',         'vendor':'MiniMax', 'price':0.05, 'bill':'按秒', 'res':['480P','608P','768P'], 'defRes':'768P', 'maxS':15, 'defS':5, 'ref':'9图3音频', 'note':'多分辨率'},
+    # --- Wan / HappyWan ---
+    'HappyWan-Prime':         {'api':'HappyWan-Prime',         'vendor':'Wan', 'price':0.20, 'bill':'按秒', 'res':['480P','720P','1080P'], 'defRes':'720P', 'maxS':45, 'defS':5, 'ref':'50图10音10视', 'note':'3种分辨率'},
+    'HappyWan-new':           {'api':'HappyWan-new',           'vendor':'Wan', 'price':0.10, 'bill':'按秒', 'res':['480P','720P','1080P'], 'defRes':'720P', 'maxS':45, 'defS':5, 'ref':'50图10音频', 'note':'多分辨率'},
+    'HappyWan480':            {'api':'HappyWan480',            'vendor':'Wan', 'price':3.09, 'bill':'按条', 'res':['480P'], 'defRes':'480P', 'maxS':45, 'defS':5, 'ref':'50图10音频', 'note':'3元/次'},
+    'kf-HappyWan':            {'api':'kf-HappyWan',            'vendor':'Wan', 'price':0.20, 'bill':'按秒', 'res':['480P','720P','1080P'], 'defRes':'720P', 'maxS':45, 'defS':5, 'ref':'50图10音10视', 'note':'官版'},
+}
+
+DEFAULT_MODEL = 'Seedance2.6-flash'
+
+_DEFAULT_PARAMS = {
+    'api_key': '',
+    'base_url': _DEFAULT_BASE_URL,
+    'model': DEFAULT_MODEL,
+    'resolution': '720P',
+    'seconds': 5,
+    'ratio': '16:9',
+    'poll_interval': 12,
+    'max_wait_hours': 12,
+    'duration_field': 'seconds',
+    'request_timeout': 120,
+    'download_timeout': 900,
+    'retry_count': 2,
+    'update_manifest_url': '',
+}
+
+# ==================== 实时日志缓冲 ====================
+_log_buffer = collections.deque(maxlen=2000)
+_log_index = 0
+_log_lock = threading.Lock()
+
+
+class _BufferingHandler(logging.Handler):
+    def emit(self, record):
+        global _log_index
+        try:
+            msg = self.format(record)
+            with _log_lock:
+                _log_index += 1
+                _log_buffer.append({
+                    'index': _log_index,
+                    'time': datetime.fromtimestamp(record.created).strftime('%H:%M:%S'),
+                    'level': record.levelname,
+                    'message': msg,
+                })
+        except Exception:
+            self.handleError(record)
+
+
+def _setup_logging(name):
+    lg = logging.getLogger(name)
+    lg.setLevel(logging.INFO)
+    lg.handlers = []
+    fmt = logging.Formatter('[%(name)s] %(message)s')
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    lg.addHandler(sh)
+    bh = _BufferingHandler()
+    bh.setFormatter(fmt)
+    lg.addHandler(bh)
+    return lg
+
+
+_logger = _setup_logging("video.XinGeAPI")
+
+
+def _log(msg, level='INFO'):
+    up = str(level).upper()
+    if up == 'ERROR':
+        _logger.error(msg)
+    elif up == 'WARNING':
+        _logger.warning(msg)
+    else:
+        _logger.info(msg)
+
+
+def get_buffered_logs(since_index=0):
+    with _log_lock:
+        return [e for e in _log_buffer if e['index'] > since_index]
+
+
+# ==================== SQLite 任务日志 ====================
+_plugin_dir = Path(__file__).parent
+_TASK_LOG_DB_PATH = _plugin_dir / "xinge_video_task_logs.db"
+
+_STATUS_DISPLAY_MAP = {
+    'running': ('运行中', '#FFD600'),
+    'queued': ('排队中', '#FFD600'),
+    'generated': ('生成成功', '#4CAF50'),
+    'success': ('下载成功', '#4CAF50'),
+    'manual_success': ('手动下载成功', '#4CAF50'),
+    'failed': ('生成失败', '#FF5252'),
+    'no_retry_error': ('生成失败', '#FF5252'),
+    'download_failed': ('下载失败', '#42A5F5'),
+    'manual_failed': ('下载失败', '#42A5F5'),
+}
+
+
+def _get_status_display(status_key):
+    status_key = (status_key or '').lower()
+    return _STATUS_DISPLAY_MAP.get(status_key, (status_key or '未知', '#FFFFFF'))
+
+
+def _init_task_log_db():
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        cur = conn.cursor()
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS video_task_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT,
+                completed_at TEXT,
+                model_display TEXT,
+                model_name TEXT,
+                prompt TEXT,
+                aspect_ratio TEXT,
+                video_size TEXT,
+                seconds TEXT,
+                reference_images TEXT,
+                base_url TEXT,
+                endpoint TEXT,
+                task_mode TEXT,
+                task_id TEXT,
+                status TEXT,
+                video_url TEXT,
+                local_path TEXT,
+                error TEXT,
+                metadata TEXT
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_video_logs_status ON video_task_logs(status)")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_video_logs_taskid ON video_task_logs(task_id)")
+        conn.commit()
+    except Exception as err:
+        print(f"[TaskLog] 初始化数据库失败: {err}")
+    finally:
+        if 'conn' in locals():
+            conn.close()
+
+
+def _insert_task_log_entry(entry):
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        cur = conn.cursor()
+        cols = ('created_at','completed_at','model_display','model_name','prompt','aspect_ratio',
+                'video_size','seconds','reference_images','base_url','endpoint','task_mode',
+                'task_id','status','video_url','local_path','error','metadata')
+        ph = ','.join(['?'] * len(cols))
+        cur.execute(f"INSERT INTO video_task_logs ({','.join(cols)}) VALUES ({ph})",
+                    [entry.get(c) for c in cols])
+        conn.commit()
+        return cur.lastrowid
+    except Exception as err:
+        print(f"[TaskLog] 写入失败: {err}")
+    finally:
+        if 'conn' in locals():
+            conn.close()
+    return None
+
+
+def _update_task_log_entry(log_id, **fields):
+    if not fields or not log_id:
+        return
+    assignments = [f"{k} = ?" for k in fields]
+    values = list(fields.values()) + [log_id]
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        cur = conn.cursor()
+        cur.execute(f"UPDATE video_task_logs SET {', '.join(assignments)} WHERE id = ?", values)
+        conn.commit()
+    except Exception as err:
+        print(f"[TaskLog] 更新失败: {err}")
+    finally:
+        if 'conn' in locals():
+            conn.close()
+
+
+def _fetch_task_logs(limit=None, status_filter=None, task_ids=None, require_url=False):
+    try:
+        conn = sqlite3.connect(str(_TASK_LOG_DB_PATH))
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        query = "SELECT * FROM video_task_logs WHERE 1=1"
+        params = []
+        if status_filter:
+            ph = ','.join(['?'] * len(status_filter))
+            query += f" AND status IN ({ph})"
+            params.extend(status_filter)
+        if task_ids:
+            ph = ','.join(['?'] * len(task_ids))
+            query += f" AND id IN ({ph})"
+            params.extend(task_ids)
+        if require_url:
+            query += " AND video_url IS NOT NULL AND video_url != ''"
+        query += " ORDER BY id DESC"
+        if limit:
+            query += " LIMIT ?"
+            params.append(limit)
+        cur.execute(query, params)
+        return [dict(row) for row in cur.fetchall()]
+    except Exception as err:
+        print(f"[TaskLog] 查询失败: {err}")
+        return []
+    finally:
+        if 'conn' in locals():
+            conn.close()
+
+
+def get_recent_task_logs(limit=20, status=None):
+    return _fetch_task_logs(limit=limit, status_filter=[status] if status else None)
+
+
+def _log_task_result(ctx, status, task_id=None, video_url=None, local_path=None,
+                     error=None, log_id=None, completed=False):
+    fields = {'status': status}
+    if task_id is not None:
+        fields['task_id'] = str(task_id)
+    if video_url is not None:
+        fields['video_url'] = video_url
+    if local_path is not None:
+        fields['local_path'] = local_path
+    if error is not None:
+        fields['error'] = str(error)[:1000]
+    if completed:
+        fields['completed_at'] = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    if log_id:
+        _update_task_log_entry(log_id, **fields)
+        return log_id
+    return _insert_task_log_entry({
+        'created_at': ctx.get('created_at') or datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'completed_at': fields.get('completed_at'),
+        'model_display': ctx.get('model_display'),
+        'model_name': ctx.get('model_name'),
+        'prompt': ctx.get('prompt'),
+        'aspect_ratio': ctx.get('aspect_ratio'),
+        'video_size': ctx.get('video_size'),
+        'seconds': ctx.get('seconds'),
+        'reference_images': ctx.get('reference_images'),
+        'base_url': ctx.get('base_url'),
+        'endpoint': ctx.get('endpoint'),
+        'task_mode': ctx.get('task_mode'),
+        'task_id': fields.get('task_id'),
+        'status': status,
+        'video_url': video_url,
+        'local_path': local_path,
+        'error': fields.get('error'),
+        'metadata': ctx.get('metadata'),
+    })
+
+
+_init_task_log_db()
+
+_init = _DEFAULT_PARAMS.copy()
+_init.update(load_plugin_config(_PLUGIN_FILE))
+_key_status = '已设置' if _init.get('api_key') else '待UI加载'
+print(f"[XinGe视频] v{_PLUGIN_VERSION} 初始化完成, API Key: {_key_status}, Base URL: {_init.get('base_url', _DEFAULT_BASE_URL)}, 模型数: {len(MODEL_DB)}")
+
+
+# ==================== 工具函数 ====================
+def _normalize_base_url(url):
+    url = str(url or '').strip().rstrip('/')
+    if not url:
+        url = _DEFAULT_BASE_URL
+    for suffix in ('/v1', '/v1beta'):
+        if url.endswith(suffix):
+            url = url[:-len(suffix)]
+    return url
+
+
+def _snap(value, allowed, default=None):
+    v = str(value or '').strip()
+    if v in allowed:
+        return v
+    return default or allowed[0]
+
+
+def _clamp_seconds(value, max_s, default_s):
+    try:
+        s = int(float(value))
+    except Exception:
+        s = default_s
+    return max(1, min(s, int(max_s)))
+
+
+IMAGE_PROXY = "https://imageproxy.zhongzhuan.chat/api/upload"
+
+
+def _upload_to_host(path, timeout=90):
+    try:
+        clean = str(path).split('?')[0]
+        if not os.path.exists(clean) or os.path.getsize(clean) == 0:
+            return None
+        with open(clean, 'rb') as f:
+            resp = requests.post(IMAGE_PROXY, files={'file': (os.path.basename(clean), f)}, timeout=timeout)
+        if resp.status_code == 200:
+            url = resp.json().get('url')
+            if url:
+                _log(f"[图床] 上传成功: {url}")
+                return url
+        _log(f"[图床] HTTP {resp.status_code}", 'WARNING')
+    except Exception as e:
+        _log(f"[图床] 上传失败: {e}", 'WARNING')
+    return None
+
+
+def _to_public_url(path):
+    if not path:
+        return None
+    s = str(path)
+    if s.startswith('https://'):
+        return s
+    if s.startswith('http://'):
+        return s.replace('http://', 'https://', 1)
+    return _upload_to_host(s)
+
+
+def _collect_reference_images(reference_images, first_frame=None, end_frame=None):
+    paths = []
+    ri = reference_images
+    if isinstance(ri, dict):
+        if '参考图片MAP' in ri:
+            m = ri.get('参考图片MAP') or {}
+            if isinstance(m, dict):
+                def _key(k):
+                    try:
+                        return int(k)
+                    except Exception:
+                        return str(k)
+                for _, v in sorted(m.items(), key=lambda x: _key(x[0])):
+                    if v:
+                        paths.append(v)
+        elif all((isinstance(k, int) or (isinstance(k, str) and str(k).isdigit())) for k in ri.keys()):
+            for _, v in sorted(ri.items(), key=lambda x: int(x[0])):
+                if v:
+                    paths.append(v)
+        else:
+            for key in ('首帧', '尾帧'):
+                if ri.get(key):
+                    paths.append(ri[key])
+            for k, v in ri.items():
+                if k not in ('首帧', '尾帧') and v and v not in paths:
+                    paths.append(v)
+    elif isinstance(ri, list):
+        paths = [p for p in ri if p]
+    if first_frame:
+        if first_frame in paths:
+            paths.remove(first_frame)
+        paths.insert(0, first_frame)
+    if end_frame and end_frame not in paths:
+        paths.append(end_frame)
+    return paths
+
+
+def _download_video(url, output_path, headers=None, timeout=900):
+    h = {'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'}
+    if headers:
+        h.update(headers)
+    resp = requests.get(url, headers=h, stream=True, timeout=timeout, allow_redirects=True)
+    if resp.status_code != 200:
+        raise Exception(f"视频下载失败 HTTP {resp.status_code}")
+    total = 0
+    with open(output_path, 'wb') as f:
+        for chunk in resp.iter_content(chunk_size=8192):
+            if chunk:
+                f.write(chunk)
+                total += len(chunk)
+    _log(f"视频已保存: {output_path}，{total / (1024 * 1024):.2f} MB")
+    return output_path
+
+
+def _request_with_retry(method, url, max_retries=3, retry_delay=10, **kwargs):
+    for attempt in range(max_retries):
+        resp = method(url, **kwargs)
+        if resp.status_code == 429 and attempt < max_retries - 1:
+            wait = int(resp.headers.get('Retry-After') or retry_delay * (attempt + 1))
+            _log(f"[429限流] 第{attempt + 1}次重试，等待{wait}秒", 'WARNING')
+            time.sleep(wait)
+            continue
+        return resp
+    return resp
+
+
+def _parse_task(data):
+    if not isinstance(data, dict):
+        return 'unknown', None, None, None
+    obj = data.get('data', data)
+    if not isinstance(obj, dict):
+        obj = data
+    status = str(obj.get('status') or data.get('status') or 'unknown').lower()
+    progress = obj.get('progress', data.get('progress'))
+    try:
+        progress = float(progress) if progress is not None else None
+    except Exception:
+        progress = None
+    video_url = None
+    for key in ('video_url', 'url', 'download_url', 'output'):
+        v = obj.get(key) or data.get(key)
+        if isinstance(v, str) and v.startswith(('http://', 'https://')):
+            video_url = v
+            break
+        if isinstance(v, dict):
+            for kk in ('url', 'video_url'):
+                if isinstance(v.get(kk), str) and v[kk].startswith(('http://', 'https://')):
+                    video_url = v[kk]
+                    break
+        if video_url:
+            break
+    outputs = obj.get('outputs') or obj.get('videos') or data.get('outputs')
+    if not video_url and isinstance(outputs, list) and outputs:
+        first = outputs[0]
+        if isinstance(first, str):
+            video_url = first
+        elif isinstance(first, dict):
+            video_url = first.get('url') or first.get('video_url')
+    err = obj.get('error') or data.get('error')
+    err_msg = None
+    if isinstance(err, dict):
+        err_msg = err.get('message')
+    elif isinstance(err, str):
+        err_msg = err
+    if status in ('failed', 'error', 'cancelled', 'canceled') and not err_msg:
+        err_msg = obj.get('error_message') or obj.get('message') or '任务失败'
+    return status, progress, video_url, err_msg
+
+
+# ==================== 必需函数 ====================
+def get_info():
+    return {
+        "name": "XinGeAPI 视频",
+        "description": ("XinGeAPI 生视频：31 模型（Seedance2.6/2.5/2.0 / MiniMax / Wan），异步任务+失败退款，支持首帧/尾帧/多图/音频参考\n"
+                        "注意：软件未与任何中转平台达成合作，不对任何中转平台的安全性负责，请谨慎辨别。"),
+        "version": _PLUGIN_VERSION,
+        "author": "xingeapi.traesite.cn",
+    }
+
+
+def get_params():
+    p = _DEFAULT_PARAMS.copy()
+    p.update(load_plugin_config(_PLUGIN_FILE))
+    return p
+
+
+def generate(context):
+    prompt = context.get('prompt', '') or ''
+    negative_prompt = context.get('negative_prompt', '') or ''
+    reference_images = context.get('reference_images', {}) or {}
+    first_frame = context.get('first_frame_path')
+    end_frame = context.get('end_frame_path')
+    output_dir = context.get('output_dir', '') or context.get('project_path', '.') or '.'
+    progress_cb = context.get('progress_callback')
+    viewer_index = context.get('viewer_index', 0)
+    scene_duration = context.get('scene_duration')
+    audio_duration = context.get('audio_duration')
+
+    cfg = get_params()
+    pp = context.get('plugin_params') or {}
+    params = dict(cfg)
+    for k in ('api_key', 'base_url', 'model', 'resolution', 'seconds', 'ratio',
+              'poll_interval', 'max_wait_hours', 'duration_field', 'request_timeout',
+              'download_timeout', 'retry_count'):
+        if k not in pp or pp[k] in (None, ''):
+            pp[k] = params.get(k, _DEFAULT_PARAMS.get(k))
+        params[k] = pp[k]
+    if not params.get('request_timeout'):
+        params['request_timeout'] = params.get('timeout') or 120
+
+    api_key = str(params.get('api_key', '')).strip()
+    if not api_key:
+        raise Exception("PLUGIN_ERROR:::API Key 未设置，请在插件设置中填写 XinGeAPI 密钥（sk-xinge-...）")
+
+    base_url = _normalize_base_url(params.get('base_url'))
+    model_name = str(params.get('model') or DEFAULT_MODEL).strip()
+    if model_name not in MODEL_DB:
+        model_name = DEFAULT_MODEL
+    mc = MODEL_DB[model_name]
+    api_model = mc['api']
+
+    raw_seconds = scene_duration or audio_duration or params.get('seconds')
+    seconds = _clamp_seconds(raw_seconds, mc['maxS'], mc['defS'])
+    resolution = _snap(params.get('resolution'), mc['res'], mc['defRes'])
+    ratio = str(params.get('ratio') or '16:9').strip()
+    duration_field = str(params.get('duration_field') or 'seconds').strip()
+    poll_interval = max(5, int(params.get('poll_interval') or 12))
+    max_wait_hours = max(0.1, float(params.get('max_wait_hours') or 12))
+    timeout = int(params.get('request_timeout') or 120)
+    dl_timeout = int(params.get('download_timeout') or 900)
+    retries = max(1, min(10, int(params.get('retry_count') or 2)))
+
+    full_prompt = prompt
+    if negative_prompt:
+        full_prompt = f"{prompt}\n避免: {negative_prompt}"
+
+    log_ctx = {
+        'created_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'model_display': model_name,
+        'model_name': api_model,
+        'prompt': full_prompt[:1000],
+        'aspect_ratio': ratio,
+        'video_size': resolution,
+        'seconds': str(seconds),
+        'reference_images': json.dumps(reference_images, ensure_ascii=False, default=str)[:2000] if reference_images else None,
+        'base_url': base_url,
+        'endpoint': '/v1/videos',
+        'task_mode': '图生视频' if reference_images else '文生视频',
+        'metadata': json.dumps({'price': mc['price'], 'bill': mc['bill'], 'ref': mc['ref'], 'note': mc.get('note', '')}, ensure_ascii=False),
+    }
+    log_id = _log_task_result(log_ctx, 'running')
+    _log(f"[{model_name}] ¥{mc['price']}/{mc['bill']} · {resolution} · {seconds}s · {mc['ref']} · 任务#{log_id}")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "User-Agent": "ZZDH-XinGeVideo/2.0",
+    }
+    payload = {
+        "model": api_model,
+        "prompt": full_prompt,
+        duration_field: seconds,
+        "resolution": resolution,
+        "ratio": ratio,
+    }
+
+    try:
+        paths = _collect_reference_images(reference_images, first_frame, end_frame)
+        if paths:
+            if progress_cb:
+                progress_cb(f"上传参考素材 {len(paths)} 项")
+            urls = []
+            for p in paths:
+                u = _to_public_url(p)
+                if u:
+                    urls.append(u)
+            if urls:
+                payload['image_urls'] = urls
+                if '@Image' not in full_prompt:
+                    refs = ' '.join(f'@Image{i + 1}' for i in range(len(urls)))
+                    payload['prompt'] = f"{refs} {full_prompt}"
+                _log(f"参考图 {len(urls)} 张（公网链接），提示词已加 @Image 指代")
+
+        if progress_cb:
+            progress_cb("提交视频任务")
+        _log(f"POST {base_url}/v1/videos model={api_model} {duration_field}={seconds} res={resolution} ratio={ratio}")
+
+        try:
+            resp = _request_with_retry(
+                requests.post, f"{base_url}/v1/videos",
+                headers=headers, json=payload, timeout=timeout, max_retries=retries,
+            )
+        except Exception as e:
+            raise Exception(f"PLUGIN_ERROR:::提交任务失败: {e}")
+
+        if resp.status_code != 200:
+            body = resp.text[:500]
+            _log(f"提交 HTTP {resp.status_code}: {body}", 'ERROR')
+            if resp.status_code == 401:
+                raise Exception("PLUGIN_ERROR:::API Key 无效/过期/额度用尽（HTTP 401）。注意：额度耗尽的 Key 也无法查询/下载旧任务")
+            if resp.status_code == 402:
+                raise Exception("PLUGIN_ERROR:::账户余额不足（HTTP 402）")
+            if resp.status_code == 403:
+                raise Exception("PLUGIN_ERROR:::无权限：IP白名单/模型范围/分组限制（HTTP 403）")
+            if resp.status_code == 400:
+                raise Exception(f"NO_RETRY:::参数错误（HTTP 400，不扣费）: {body}")
+            if resp.status_code == 429:
+                raise Exception("PLUGIN_ERROR:::请求过于频繁（HTTP 429），请稍后重试")
+            raise Exception(f"API 返回 HTTP {resp.status_code}: {body}")
+
+        try:
+            submit = resp.json()
+        except Exception:
+            raise Exception("NO_RETRY:::提交响应不是合法 JSON")
+
+        if isinstance(submit, dict) and submit.get('error'):
+            err = submit['error']
+            msg = err.get('message') if isinstance(err, dict) else str(err)
+            raise Exception(f"NO_RETRY:::API 错误: {msg}")
+
+        task_id = None
+        if isinstance(submit, dict):
+            task_id = submit.get('id') or submit.get('task_id')
+            if not task_id and isinstance(submit.get('data'), dict):
+                task_id = submit['data'].get('id') or submit['data'].get('task_id')
+        if not task_id:
+            _log(f"提交响应: {json.dumps(submit, ensure_ascii=False)[:500]}", 'ERROR')
+            raise Exception("NO_RETRY:::API 未返回任务 ID。请到站内「任务日志」确认是否已生成任务，避免重复扣费")
+
+        cost = resp.headers.get('X-Xinge-Cost', '')
+        _log(f"任务已提交: {task_id}，费用冻结{(' ¥' + cost) if cost else ''}")
+        _log_task_result(log_ctx, 'running', task_id=task_id, log_id=log_id)
+
+        poll_url = f"{base_url}/v1/videos/{task_id}"
+        content_url = f"{base_url}/v1/videos/{task_id}/content"
+        deadline = time.time() + max_wait_hours * 3600
+        error_count = 0
+        no_key_retry_notice = False
+
+        while time.time() < deadline:
+            time.sleep(poll_interval)
+            try:
+                pr = requests.get(poll_url, headers=headers, timeout=timeout)
+            except Exception as e:
+                error_count += 1
+                _log(f"查询异常({error_count}/5): {e}", 'WARNING')
+                if error_count >= 5:
+                    raise Exception("PLUGIN_ERROR:::连续查询异常超过 5 次")
+                continue
+
+            if pr.status_code == 401:
+                if not no_key_retry_notice:
+                    _log("查询返回 401：Key 可能额度用尽。可换同账户另一 Key + 相同 task_id 查询", 'WARNING')
+                    no_key_retry_notice = True
+                error_count += 1
+                if error_count >= 5:
+                    raise Exception(f"PLUGIN_ERROR:::查询鉴权失败（401）。任务 ID: {task_id}。请用同账户其他 Key + 此 ID 查询，切勿重新提交")
+                continue
+
+            if pr.status_code != 200:
+                error_count += 1
+                _log(f"查询 HTTP {pr.status_code} ({error_count}/5)", 'WARNING')
+                if error_count >= 5:
+                    raise Exception(f"PLUGIN_ERROR:::连续查询失败超过 5 次（HTTP {pr.status_code}）")
+                continue
+
+            error_count = 0
+            try:
+                pdata = pr.json()
+            except Exception:
+                _log("查询响应非 JSON，继续等待", 'WARNING')
+                continue
+
+            status, progress, video_url, err_msg = _parse_task(pdata)
+            if progress is not None and progress_cb:
+                progress_cb("生成中", int(progress))
+            elif progress_cb and status in ('queued', 'pending', 'submitted'):
+                progress_cb("排队中")
+            elif progress_cb and status in ('in_progress', 'processing', 'running'):
+                progress_cb("生成中")
+            _log(f"任务状态: {status} progress={progress}")
+
+            if status in ('completed', 'succeeded', 'success', 'finished', 'done'):
+                if progress_cb:
+                    progress_cb("下载成片")
+                os.makedirs(output_dir, exist_ok=True)
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                out_path = os.path.join(output_dir, f"{int(viewer_index):04d}_xinge_video_{ts}.mp4")
+                try:
+                    _download_video(content_url, out_path, headers=headers, timeout=dl_timeout)
+                except Exception as e:
+                    _log(f"content 端点下载失败: {e}", 'WARNING')
+                    if not video_url:
+                        raise Exception(f"PLUGIN_ERROR:::成片下载失败且响应无视频 URL: {e}")
+                    _download_video(video_url, out_path, timeout=dl_timeout)
+                _log_task_result(log_ctx, 'success', task_id=task_id,
+                                 video_url=(video_url or content_url), local_path=out_path,
+                                 log_id=log_id, completed=True)
+                if progress_cb:
+                    progress_cb("完成", 100)
+                _log(f"任务完成: {out_path} · 任务#{log_id}")
+                return [out_path]
+
+            if status in ('failed', 'error', 'cancelled', 'canceled'):
+                raise Exception(f"NO_RETRY:::视频任务失败: {err_msg or '原因未知'}（任务 ID: {task_id}，失败经服务方确认后自动退款）")
+
+        raise Exception(f"PLUGIN_ERROR:::超过 {max_wait_hours} 小时仍未完成。任务 ID: {task_id}，请到站内任务日志查询，不要重新提交")
+
+    except Exception as e:
+        msg = str(e)
+        status = 'no_retry_error' if msg.startswith('NO_RETRY:::') else 'failed'
+        _log_task_result(log_ctx, status, error=msg, log_id=log_id, completed=True)
+        raise
+
+
+def download_videos_from_logs(task_ids=None, status_filter=None, output_dir=None, limit=None, download_timeout=900):
+    logs = _fetch_task_logs(limit=limit, status_filter=status_filter, task_ids=task_ids, require_url=True)
+    if not logs:
+        return []
+    out = output_dir or str(_plugin_dir / "downloads")
+    os.makedirs(out, exist_ok=True)
+    results = []
+    for log in logs:
+        lid = log.get('id')
+        url = log.get('video_url')
+        if not url:
+            continue
+        tid = log.get('task_id') or lid
+        path = os.path.join(out, f"{int(lid):04d}_xinge_video_{tid}.mp4")
+        try:
+            _download_video(url, path, timeout=download_timeout)
+            _update_task_log_entry(lid, status='manual_success', local_path=path,
+                                   completed_at=datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+            results.append({'id': lid, 'status': 'success', 'message': path})
+        except Exception as e:
+            _update_task_log_entry(lid, status='manual_failed', error=str(e)[:500])
+            results.append({'id': lid, 'status': 'failed', 'message': str(e)})
+    return results
+
+
+def _compute_sha256(file_path):
+    h = hashlib.sha256()
+    with open(file_path, 'rb') as f:
+        for chunk in iter(lambda: f.read(8192), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _parse_version(text):
+    return [int(x) for x in re.findall(r'\d+', str(text or ''))]
+
+
+def _is_newer_version(remote, local):
+    return _parse_version(remote) > _parse_version(local)
+
+
+def _check_update_available():
+    manifest_url = str(get_params().get('update_manifest_url') or '').strip()
+    if not manifest_url:
+        return {'ok': True, 'has_update': False,
+                'message': f'当前版本 v{_PLUGIN_VERSION}，未配置更新清单地址，无需更新'}
+    try:
+        resp = requests.get(manifest_url, timeout=20)
+        resp.raise_for_status()
+        info = resp.json()
+        remote = str(info.get('version') or '')
+        if not remote:
+            return {'ok': False, 'error': '更新清单缺少 version 字段'}
+        if _is_newer_version(remote, _PLUGIN_VERSION):
+            return {'ok': True, 'has_update': True, 'local_version': _PLUGIN_VERSION,
+                    'remote_version': remote, 'changelog': info.get('changelog', ''),
+                    'download_url': info.get('download_url', ''), 'sha256': info.get('sha256', '')}
+        return {'ok': True, 'has_update': False, 'message': f'已是最新版本 v{_PLUGIN_VERSION}'}
+    except Exception as e:
+        return {'ok': False, 'error': f'检查更新失败: {e}'}
+
+
+def _execute_update(download_url, expected_sha256=''):
+    if not download_url:
+        return {'ok': False, 'error': '更新清单未提供下载地址'}
+    tmp_zip = _plugin_dir / "_xinge_update_tmp.zip"
+    try:
+        resp = requests.get(download_url, timeout=180, stream=True)
+        resp.raise_for_status()
+        with open(tmp_zip, 'wb') as f:
+            for chunk in resp.iter_content(8192):
+                if chunk:
+                    f.write(chunk)
+        if expected_sha256 and _compute_sha256(tmp_zip).lower() != str(expected_sha256).lower():
+            return {'ok': False, 'error': '更新包 SHA256 校验失败'}
+        with zipfile.ZipFile(tmp_zip) as zf:
+            zf.extractall(str(_plugin_dir))
+        return {'ok': True, 'message': '更新成功，请重启字字动画'}
+    except Exception as e:
+        return {'ok': False, 'error': f'更新失败: {e}'}
+    finally:
+        try:
+            if tmp_zip.exists():
+                tmp_zip.unlink()
+        except Exception:
+            pass
+
+
+def handle_action(action, data=None):
+    if data is None:
+        data = {}
+    if action == 'open_live_logs':
+        return {'ok': True, 'open_page': 'live_log.html'}
+    elif action == 'open_task_logs':
+        return {'ok': True, 'open_page': 'task_log.html'}
+    elif action == 'get_task_logs':
+        logs = get_recent_task_logs(limit=int(data.get('limit', 200)), status=data.get('status'))
+        for log in logs:
+            display, color = _get_status_display(log.get('status', ''))
+            log['status_display'] = display
+            log['status_color'] = color
+        return {'ok': True, 'logs': logs}
+    elif action == 'download_videos':
+        task_ids = data.get('task_ids', [])
+        if not task_ids:
+            return {'ok': False, 'error': '未选择任务'}
+        return {'ok': True, 'results': download_videos_from_logs(task_ids=task_ids)}
+    elif action == 'get_logs':
+        return {'ok': True, 'logs': get_buffered_logs(data.get('since_index', 0))}
+    elif action == 'get_announcement':
+        return {'ok': True, 'content': _BUILTIN_ANNOUNCEMENT}
+    elif action == 'get_models':
+        return {'models': [{'name': k, **v} for k, v in MODEL_DB.items()]}
+    elif action == 'get_defaults':
+        return {'ok': True, 'params': _DEFAULT_PARAMS}
+    elif action == 'check_update':
+        return _check_update_available()
+    elif action == 'do_update':
+        return _execute_update(data.get('download_url', ''), data.get('sha256', ''))
+    return {'ok': False, 'error': f'未知动作: {action}'}
