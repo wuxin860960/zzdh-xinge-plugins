@@ -29,7 +29,7 @@ from datetime import datetime
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.8"
+_PLUGIN_VERSION = "2.0.7"
 _PLUGIN_ID = "video"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -896,8 +896,28 @@ def _fetch_manifest(url):
     raise errors[0] if errors else RuntimeError('更新清单获取失败')
 
 
+_VIDEO_MODEL_HINTS = (
+    'seedance', 'sd-', 'sd2', 'sseedance', 'minimax', 'happywan', 'wan-',
+    'kling', 'veo', 'sora', 'runway', 'vidu', 'hailuo', 'pixverse', 'luma',
+    '2.0', '2.5', '2.6', '480p', '720p', '1080p',
+)
+
+
+def _is_video_model(mid):
+    """只保留视频模型：内置已收录的 + 名字带视频关键词的。"""
+    if mid in MODEL_DB:
+        return True
+    low = str(mid).lower()
+    # 先排除图片/对话模型，避免 2.5/2.6 误收 gpt-image-2.6 之类
+    if any(h in low for h in ('image', 'img', 'flux', 'seedream', 'dall-e',
+                              'midjourney', 'pic', 'gpt-', 'claude-',
+                              'gemini', 'deepseek', 'qwen')):
+        return False
+    return any(hint in low for hint in _VIDEO_MODEL_HINTS)
+
+
 def _fetch_models_from_api():
-    """调站点 GET /v1/models 拉实时模型列表。返回 (id列表, 错误信息)。"""
+    """调站点 GET /v1/models 拉实时视频模型列表。返回 (id列表, 错误信息)。"""
     params = _cfg_params() if '_cfg_params' in globals() else get_params()
     key = str(params.get('api_key') or '').strip()
     base = str(params.get('base_url') or _DEFAULT_BASE_URL).strip().rstrip('/')
@@ -915,10 +935,10 @@ def _fetch_models_from_api():
         ids = []
         for row in (rows or []):
             mid = row.get('id') if isinstance(row, dict) else str(row)
-            if mid:
+            if mid and _is_video_model(str(mid)):
                 ids.append(str(mid))
         if not ids:
-            return None, '接口未返回模型列表'
+            return None, '接口未返回可用视频模型（请检查 Key 的模型分组/范围）'
         return ids, None
     except Exception as e:
         return None, f'拉取模型失败: {e}'

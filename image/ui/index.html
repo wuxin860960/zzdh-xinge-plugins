@@ -92,7 +92,7 @@
       </div>
       <div class="update-result" id="updateResult"></div>
       <div class="update-result" id="modelResult"></div>
-      <div class="hint-text">检查更新：从 GitHub 拉取插件新版本；刷新模型：从 xingeapi.traesite.cn 拉取实时模型列表，新模型价格以站内为准。</div>
+      <div class="hint-text">检查更新：从 GitHub 拉取插件新版本；刷新模型：从 xingeapi.traesite.cn 仅拉取图片模型，新模型价格以站内为准。</div>
       <input type="hidden" id="manifestUrlInput">
     </div>
   </div>
@@ -344,7 +344,7 @@
       refreshModelsBtn.disabled = true;
       refreshModelsBtn.textContent = '刷新中…';
       modelResult.className = 'update-result info';
-      modelResult.textContent = '正在从 API 拉取模型列表…';
+      modelResult.textContent = '正在从 API 拉取图片模型列表…';
       PluginSDK.sendAction('refresh_models');
     });
     PluginSDK.onAction('refresh_models', function (data) {
@@ -370,7 +370,7 @@
       if (MODEL_DB[prev]) modelSelect.value = prev;
       updateModelParams();
       modelResult.className = 'update-result success';
-      modelResult.textContent = '已同步 ' + data.count + ' 个可用模型' +
+      modelResult.textContent = '已同步 ' + data.count + ' 个可用图片模型' +
         (data.new_count ? '，其中 ' + data.new_count + ' 个新模型（价格以站内为准）' : '');
       scheduleSave(40);
     });

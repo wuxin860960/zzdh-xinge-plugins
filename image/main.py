@@ -30,7 +30,7 @@ from io import BytesIO
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.8"
+_PLUGIN_VERSION = "2.0.7"
 _PLUGIN_ID = "image"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -773,8 +773,19 @@ def _fetch_manifest(url):
     raise errors[0] if errors else RuntimeError('更新清单获取失败')
 
 
+_IMAGE_MODEL_HINTS = ('image', 'img', 'flux', 'seedream', 'dall-e', 'midjourney', 'pic')
+
+
+def _is_image_model(mid):
+    """只保留图片模型：内置已收录的 + 名字带图片关键词的。"""
+    if mid in MODEL_DB:
+        return True
+    low = str(mid).lower()
+    return any(hint in low for hint in _IMAGE_MODEL_HINTS)
+
+
 def _fetch_models_from_api():
-    """调站点 GET /v1/models 拉实时模型列表。返回 (id列表, 错误信息)。"""
+    """调站点 GET /v1/models 拉实时图片模型列表。返回 (id列表, 错误信息)。"""
     params = _cfg_params() if '_cfg_params' in globals() else get_params()
     key = str(params.get('api_key') or '').strip()
     base = str(params.get('base_url') or _DEFAULT_BASE_URL).strip().rstrip('/')
@@ -792,10 +803,10 @@ def _fetch_models_from_api():
         ids = []
         for row in (rows or []):
             mid = row.get('id') if isinstance(row, dict) else str(row)
-            if mid:
+            if mid and _is_image_model(str(mid)):
                 ids.append(str(mid))
         if not ids:
-            return None, '接口未返回模型列表'
+            return None, '接口未返回可用图片模型（请检查 Key 的模型分组/范围）'
         return ids, None
     except Exception as e:
         return None, f'拉取模型失败: {e}'
