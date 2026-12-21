@@ -30,7 +30,7 @@ from io import BytesIO
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.4"
+_PLUGIN_VERSION = "2.0.5"
 _PLUGIN_ID = "image"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -706,6 +706,44 @@ def _is_newer_version(remote, local):
     return _parse_version(remote) > _parse_version(local)
 
 
+def _fetch_with_retry(url, timeouts=(25, 40, 60)):
+    """带递增超时的 GET，返回 response；全部失败抛最后一个异常。"""
+    last = None
+    for i, to in enumerate(timeouts):
+        try:
+            r = requests.get(url, timeout=to,
+                             headers={'User-Agent': 'ZZDH-XinGe-Plugin/2.0'})
+            r.raise_for_status()
+            return r
+        except Exception as e:
+            last = e
+            if i < len(timeouts) - 1:
+                time.sleep(1 + i)
+    raise last
+
+
+def _contents_api_url(raw_url):
+    """raw.githubusercontent.com 地址 -> api.github.com contents 地址（备用通道）。"""
+    m = re.search(
+        r'raw\.githubusercontent\.com/([^/]+)/([^/]+)/(?:main|master)/(.+?)(?:\?|$)',
+        str(raw_url or ''))
+    if m:
+        return f'https://api.github.com/repos/{m.group(1)}/{m.group(2)}/contents/{m.group(3)}'
+    return ''
+
+
+def _fetch_manifest(url):
+    """优先 raw 直链，失败走 api.github.com contents 兜底（base64 解码）。"""
+    try:
+        return _fetch_with_retry(url, (20, 35, 50)).json()
+    except Exception:
+        api = _contents_api_url(url)
+        if not api:
+            raise
+        obj = _fetch_with_retry(api, (25, 40)).json()
+        return json.loads(base64.b64decode(obj['content']).decode('utf-8'))
+
+
 def _check_update_available():
     manifest_url = str(_cfg_params().get('update_manifest_url') or '').strip()
     if not manifest_url:
@@ -714,12 +752,9 @@ def _check_update_available():
     try:
         # 破 CDN 缓存：追加/替换时间戳参数，确保每次检查拿到最新清单
         sep = '&' if '?' in manifest_url else '?'
-        import re as _re
-        manifest_url = _re.sub(r'([?&])t=[^&]*', r'\1t=', manifest_url) if 't=' in manifest_url else manifest_url + sep + 't='
+        manifest_url = re.sub(r'([?&])t=[^&]*', r'\1t=', manifest_url) if 't=' in manifest_url else manifest_url + sep + 't='
         manifest_url = manifest_url + str(int(time.time()))
-        resp = requests.get(manifest_url, timeout=20)
-        resp.raise_for_status()
-        info = resp.json()
+        info = _fetch_manifest(manifest_url)
         remote = str(info.get('version') or '')
         if not remote:
             return {'ok': False, 'error': '更新清单缺少 version 字段'}
@@ -727,36 +762,40 @@ def _check_update_available():
             return {'ok': True, 'has_update': True, 'local_version': _PLUGIN_VERSION,
                     'remote_version': remote, 'changelog': info.get('changelog', ''),
                     'download_url': info.get('download_url', ''), 'sha256': info.get('sha256', '')}
-        return {'ok': True, 'has_update': False,
-                'message': f'已是最新版本 v{_PLUGIN_VERSION}'}
+        return {'ok': True, 'has_update': False, 'message': f'已是最新版本 v{_PLUGIN_VERSION}'}
     except Exception as e:
         return {'ok': False, 'error': f'检查更新失败: {e}'}
 
 
+
 def _execute_update(download_url, expected_sha256=''):
     if not download_url:
-        return {'ok': False, 'error': '更新清单未提供下载地址'}
+        return {{'ok': False, 'error': '更新清单未提供下载地址'}}
     tmp_zip = _plugin_dir / "_xinge_update_tmp.zip"
     try:
-        resp = requests.get(download_url, timeout=180, stream=True)
-        resp.raise_for_status()
-        with open(tmp_zip, 'wb') as f:
-            for chunk in resp.iter_content(8192):
-                if chunk:
-                    f.write(chunk)
+        try:
+            data = _fetch_with_retry(download_url, (30, 60, 90)).content
+        except Exception:
+            api = _contents_api_url(download_url)
+            if not api:
+                raise
+            obj = _fetch_with_retry(api, (30, 60)).json()
+            data = base64.b64decode(obj['content'])
+        tmp_zip.write_bytes(data)
         if expected_sha256 and _compute_sha256(tmp_zip).lower() != str(expected_sha256).lower():
-            return {'ok': False, 'error': '更新包 SHA256 校验失败'}
+            return {{'ok': False, 'error': '更新包 SHA256 校验失败'}}
         with zipfile.ZipFile(tmp_zip) as zf:
             zf.extractall(str(_plugin_dir))
-        return {'ok': True, 'message': '更新成功，请重启字字动画'}
+        return {{'ok': True, 'message': '更新成功，请重启字字动画'}}
     except Exception as e:
-        return {'ok': False, 'error': f'更新失败: {e}'}
+        return {{'ok': False, 'error': f'更新失败: {{e}}'}}
     finally:
         try:
             if tmp_zip.exists():
                 tmp_zip.unlink()
         except Exception:
             pass
+
 
 
 def handle_action(action, data=None):
