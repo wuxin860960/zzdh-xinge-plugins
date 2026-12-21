@@ -28,7 +28,7 @@ from datetime import datetime
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.3"
+_PLUGIN_VERSION = "2.0.4"
 _PLUGIN_ID = "video"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -551,6 +551,10 @@ def get_info():
 def get_params():
     p = _DEFAULT_PARAMS.copy()
     p.update(load_plugin_config(_PLUGIN_FILE))
+    # 空值兜底：旧配置里 update_manifest_url 为空时，用内置默认值，
+    # 避免 UI 保存空字符串后把默认更新地址盖掉
+    if not str(p.get('update_manifest_url') or '').strip():
+        p['update_manifest_url'] = _DEFAULT_PARAMS['update_manifest_url']
     return p
 
 
