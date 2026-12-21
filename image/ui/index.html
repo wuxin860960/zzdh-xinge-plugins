@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>XinGeAPI 图片插件</title>
+  <link rel="stylesheet" href="../../../plugin-sdk.css">
+  <style>
+    .announcement-bar {
+      background: rgba(13, 115, 119, 0.12);
+      border: 1px solid rgba(13, 115, 119, 0.3);
+      border-radius: 4px;
+      padding: 6px 10px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      color: var(--text-primary);
+      word-break: break-all;
+    }
+    .announcement-icon { color: #0d7377; font-weight: bold; margin-right: 6px; }
+    .register-row {
+      display: flex; align-items: center; gap: 6px;
+      margin-bottom: 4px; font-size: 12px; color: var(--text-muted);
+    }
+    .register-row a { color: #0d7377; text-decoration: none; }
+    .register-row a:hover { text-decoration: underline; }
+    .api-key-wrapper { position: relative; display: flex; align-items: center; }
+    .api-key-wrapper input { flex: 1; padding-right: 36px; }
+    .toggle-eye {
+      position: absolute; right: 8px; background: none; border: none;
+      color: var(--text-muted); cursor: pointer; font-size: 14px; padding: 2px 4px; line-height: 1;
+    }
+    .toggle-eye:hover { color: var(--text-primary); }
+    .update-row { display: flex; gap: 8px; align-items: center; }
+    .update-row span.manifest-url {
+      flex: 1; font-size: 12px; color: var(--text-muted); word-break: break-all;
+    }
+    .update-row button { white-space: nowrap; padding: 5px 12px; }
+    .update-result {
+      margin-top: 8px; font-size: 12px; line-height: 1.6;
+      padding: 8px 10px; border-radius: 4px; display: none;
+    }
+    .update-result.info { background: rgba(66,165,245,0.1); color: #42a5f5; display: block; }
+    .update-result.success { background: rgba(76,175,80,0.1); color: #4caf50; display: block; }
+    .update-result.error { background: rgba(255,82,82,0.1); color: #ff5252; display: block; }
+    .update-result .confirm-btn { margin-top: 6px; padding: 4px 16px; font-size: 12px; }
+    .hint-text { font-size: 11px; color: var(--text-muted); margin-top: 6px; line-height: 1.5; }
+    .action-buttons { display: flex; gap: 8px; margin-top: 12px; }
+    .action-buttons button { flex: 1; padding: 7px 0; font-size: 12px; }
+    .price-tag { color: #e8a735; font-size: 11px; font-weight: 600; margin-left: 4px; }
+    .model-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; padding-left: 2px; }
+  </style>
+</head>
+<body>
+  <div class="announcement-bar" id="announcementBar">
+    <span class="announcement-icon">📢</span>
+    <span id="announcementText">加载公告中...</span>
+  </div>
+  <h3>XinGeAPI 图片插件</h3>
+
+  <div class="register-row">
+    <span>还没有账号？</span>
+    <a href="https://xingeapi.traesite.cn/" target="_blank">点击注册 XinGeAPI 账号</a>
+  </div>
+
+  <hr>
+
+  <div class="form-row">
+    <label class="form-label">API Key</label>
+    <div class="form-control">
+      <div class="api-key-wrapper">
+        <input type="password" id="apiKeyInput" placeholder="sk-xinge-...">
+        <button class="toggle-eye" id="toggleEye" type="button">&#128065;</button>
+      </div>
+      <div class="hint-text">在 xingeapi.traesite.cn 控制台「API 密钥」创建。图片插件独立填写，与视频插件不共享。</div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">服务节点</label>
+    <div class="form-control">
+      <select id="baseUrlSelect">
+        <option value="https://xingeapi.traesite.cn" selected>主节点</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">更新清单 URL</label>
+    <div class="form-control">
+      <div class="update-row">
+        <input type="text" id="manifestUrlInput" placeholder="留空则不检查在线更新">
+        <button id="checkUpdateBtn" type="button">检查插件更新</button>
+      </div>
+      <div class="update-result" id="updateResult"></div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">模型</label>
+    <div class="form-control">
+      <select id="modelSelect"></select>
+      <div class="model-desc" id="modelDesc"></div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">图片比例</label>
+    <div class="form-control">
+      <select id="aspectSelect">
+        <option value="1:1">1:1</option>
+        <option value="2:3">2:3</option>
+        <option value="3:2">3:2</option>
+        <option value="4:3">4:3</option>
+        <option value="3:4">3:4</option>
+        <option value="16:9" selected>16:9</option>
+        <option value="9:16">9:16</option>
+        <option value="21:9">21:9</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-row" id="imageSizeRow">
+    <label class="form-label">清晰度档位</label>
+    <div class="form-control">
+      <select id="resSelect">
+        <option value="1K">1K</option>
+        <option value="2K" selected>2K</option>
+        <option value="4K">4K</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">参考图</label>
+    <div class="form-control">
+      <label style="font-size:12px;cursor:pointer;"><input type="checkbox" id="useRefCheck" checked> 有参考图时启用图生图（本地图自动上传图床换公网链接）</label>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">请求超时(秒)</label>
+    <div class="form-control"><input type="number" id="requestTimeoutInput" min="30" max="999999" step="1" value="120"></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">下载超时(秒)</label>
+    <div class="form-control"><input type="number" id="downloadTimeoutInput" min="30" max="999999" step="1" value="300"></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">重试次数</label>
+    <div class="form-control"><input type="number" id="retryCountInput" min="0" max="10" step="1" value="2"></div>
+  </div>
+
+  <p class="hint-text">价格以 <a href="https://xingeapi.traesite.cn/pricing.html" target="_blank">XinGeAPI 站内价格</a> 为准；本插件显示的价格仅作快速参考。</p>
+
+  <div class="action-buttons">
+    <button id="btnTaskLog" type="button">任务日志 / 手动拉图</button>
+    <button id="btnLiveLog" type="button">实时日志</button>
+  </div>
+
+  <script src="../../../plugin-sdk.js"></script>
+  <script>
+    var MODEL_DB = {
+      'gpt-image-2.6-sunburst-特价': {vendor:'OpenAI', price:0.03, priceType:'次', desc:'GPT Image 2.6 Sunburst · 1K/2K/4K 均一价'},
+      'gpt-image-2.6-flare-特价':    {vendor:'OpenAI', price:0.03, priceType:'次', desc:'GPT Image 2.6 Flare · 1K/2K/4K 均一价'},
+      'gpt-image-2.5-sunburst-特价': {vendor:'OpenAI', price:0.03, priceType:'次', desc:'GPT Image 2.5 Sunburst · 1K/2K/4K 均一价'},
+      'gpt-image-2.5-flare-特价':    {vendor:'OpenAI', price:0.03, priceType:'次', desc:'GPT Image 2.5 Flare · 1K/2K/4K 均一价'},
+      'gpt-image-2-特价':            {vendor:'OpenAI', price:0.03, priceType:'次', desc:'GPT Image 2 · 1K/2K/4K 均一价'},
+      's-gpt-image-2.6-sunburst':    {vendor:'OpenAI', price:0.05, priceType:'次', desc:'原生图片 · 1K ¥0.05 / 2K·4K ¥0.06'},
+      's-gpt-image-2.6-flare':       {vendor:'OpenAI', price:0.05, priceType:'次', desc:'原生图片 · 1K ¥0.05 / 2K·4K ¥0.06'},
+      's-gpt-image-2.5-sunburst':    {vendor:'OpenAI', price:0.05, priceType:'次', desc:'原生图片 · 1K ¥0.05 / 2K·4K ¥0.06'},
+      's-gpt-image-2.5-flare':       {vendor:'OpenAI', price:0.05, priceType:'次', desc:'原生图片 · 1K ¥0.05 / 2K·4K ¥0.06'},
+      's-gpt-image-2':               {vendor:'OpenAI', price:0.05, priceType:'次', desc:'原生图片 · 1K ¥0.05 / 2K·4K ¥0.06'}
+    };
+    var DEFAULT_MODEL = 'gpt-image-2.6-sunburst-特价';
+    var _isInitializing = true;
+    var _saveTimer = null;
+
+    var apiKeyInput = document.getElementById('apiKeyInput');
+    var toggleEye = document.getElementById('toggleEye');
+    var baseUrlSelect = document.getElementById('baseUrlSelect');
+    var manifestUrlInput = document.getElementById('manifestUrlInput');
+    var checkUpdateBtn = document.getElementById('checkUpdateBtn');
+    var updateResult = document.getElementById('updateResult');
+    var modelSelect = document.getElementById('modelSelect');
+    var modelDesc = document.getElementById('modelDesc');
+    var aspectSelect = document.getElementById('aspectSelect');
+    var resSelect = document.getElementById('resSelect');
+    var useRefCheck = document.getElementById('useRefCheck');
+    var requestTimeoutInput = document.getElementById('requestTimeoutInput');
+    var downloadTimeoutInput = document.getElementById('downloadTimeoutInput');
+    var retryCountInput = document.getElementById('retryCountInput');
+
+    function setSelectValue(selectEl, value) {
+      if (value == null) return
+      var strVal = String(value)
+      for (var i = 0; i < selectEl.options.length; i++) {
+        if (selectEl.options[i].value === strVal) { selectEl.selectedIndex = i; return }
+      }
+    }
+
+    function initModelSelect() {
+      modelSelect.innerHTML = '';
+      Object.keys(MODEL_DB).forEach(function(name) {
+        var cfg = MODEL_DB[name];
+        var opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name + '  ¥' + cfg.price + '/' + cfg.priceType;
+        modelSelect.appendChild(opt);
+      });
+      modelSelect.value = DEFAULT_MODEL;
+      updateModelParams();
+    }
+
+    function updateModelParams() {
+      var name = modelSelect.value;
+      var cfg = MODEL_DB[name];
+      if (!cfg) return;
+      modelDesc.textContent = cfg.vendor + ' · ' + cfg.desc + ' · ¥' + cfg.price + '/' + cfg.priceType;
+      if (!_isInitializing) PluginSDK.saveParam('model', name);
+    }
+
+    function scheduleSave(delay) {
+      if (_saveTimer) clearTimeout(_saveTimer);
+      _saveTimer = setTimeout(saveAllParamsNow, delay || 80);
+    }
+
+    function saveAllParamsNow() {
+      var key = String(apiKeyInput.value || '').trim();
+      if (key && !/^[*•●·]+$/.test(key)) PluginSDK.saveParam('api_key', key);
+      PluginSDK.saveParam('base_url', baseUrlSelect.value.trim());
+      PluginSDK.saveParam('update_manifest_url', manifestUrlInput.value.trim());
+      PluginSDK.saveParam('model', modelSelect.value);
+      PluginSDK.saveParam('aspect_ratio', aspectSelect.value);
+      PluginSDK.saveParam('output_resolution', resSelect.value);
+      PluginSDK.saveParam('use_reference', useRefCheck.checked ? 'true' : 'false');
+      PluginSDK.saveParam('request_timeout', parseInt(requestTimeoutInput.value) || 120);
+      PluginSDK.saveParam('download_timeout', parseInt(downloadTimeoutInput.value) || 300);
+      PluginSDK.saveParam('retry_count', parseInt(retryCountInput.value) || 0);
+    }
+
+    initModelSelect();
+
+    toggleEye.addEventListener('click', function () {
+      apiKeyInput.type = (apiKeyInput.type === 'password') ? 'text' : 'password';
+      toggleEye.textContent = (apiKeyInput.type === 'text') ? '\uD83D\uDE48' : '\uD83D\uDC41';
+    });
+    apiKeyInput.addEventListener('input', function(){ scheduleSave(120); });
+    baseUrlSelect.addEventListener('change', function(){ scheduleSave(40); });
+    manifestUrlInput.addEventListener('input', function(){ scheduleSave(120); });
+    modelSelect.addEventListener('change', function(){ updateModelParams(); scheduleSave(40); });
+    aspectSelect.addEventListener('change', function(){ scheduleSave(40); });
+    resSelect.addEventListener('change', function(){ scheduleSave(40); });
+    useRefCheck.addEventListener('change', function(){ scheduleSave(40); });
+    requestTimeoutInput.addEventListener('change', function(){ scheduleSave(40); });
+    downloadTimeoutInput.addEventListener('change', function(){ scheduleSave(40); });
+    retryCountInput.addEventListener('change', function(){ scheduleSave(40); });
+
+    PluginSDK.onReady(function(params) {
+      params = params || {};
+      if (params.api_key) apiKeyInput.value = params.api_key;
+      if (params.base_url) setSelectValue(baseUrlSelect, params.base_url);
+      if (params.update_manifest_url) manifestUrlInput.value = params.update_manifest_url;
+      if (params.model && MODEL_DB[params.model]) modelSelect.value = params.model;
+      setSelectValue(aspectSelect, params.aspect_ratio || '16:9');
+      if (params.output_resolution) resSelect.value = params.output_resolution;
+      if (params.use_reference !== undefined) useRefCheck.checked = String(params.use_reference).toLowerCase() !== 'false';
+      if (params.request_timeout != null) requestTimeoutInput.value = params.request_timeout;
+      if (params.download_timeout != null) downloadTimeoutInput.value = params.download_timeout;
+      if (params.retry_count != null) retryCountInput.value = params.retry_count;
+      updateModelParams();
+      PluginSDK.sendAction('get_announcement');
+      _isInitializing = false;
+    });
+
+    PluginSDK.onRequestParams(function() {
+      return {
+        api_key: apiKeyInput.value.trim(),
+        base_url: baseUrlSelect.value.trim(),
+        model: modelSelect.value,
+        aspect_ratio: aspectSelect.value,
+        output_resolution: resSelect.value,
+        use_reference: useRefCheck.checked ? 'true' : 'false',
+        request_timeout: parseInt(requestTimeoutInput.value) || 120,
+        download_timeout: parseInt(downloadTimeoutInput.value) || 300,
+        retry_count: parseInt(retryCountInput.value) || 0
+      };
+    });
+
+    PluginSDK.onAction('get_announcement', function (data) {
+      document.getElementById('announcementText').textContent =
+        (data && data.ok && data.content) ? data.content : '价格以站内为准，请谨慎辨别中转平台。';
+    });
+
+    /* ===== 更新检查 ===== */
+    var _pendingUpdate = null;
+    checkUpdateBtn.addEventListener('click', function () {
+      checkUpdateBtn.disabled = true;
+      checkUpdateBtn.textContent = '检查中…';
+      updateResult.className = 'update-result info';
+      updateResult.textContent = '正在获取更新清单…';
+      PluginSDK.saveParam('update_manifest_url', manifestUrlInput.value.trim());
+      PluginSDK.sendAction('check_update');
+    });
+    PluginSDK.onAction('check_update', function (data) {
+      checkUpdateBtn.disabled = false;
+      checkUpdateBtn.textContent = '检查插件更新';
+      if (!data || !data.ok) {
+        updateResult.className = 'update-result error';
+        updateResult.textContent = data ? data.error : '请求失败';
+        return;
+      }
+      if (!data.has_update) {
+        updateResult.className = 'update-result success';
+        updateResult.textContent = data.message || '已是最新版本';
+        return;
+      }
+      _pendingUpdate = { download_url: data.download_url, sha256: data.sha256 };
+      updateResult.className = 'update-result info';
+      updateResult.innerHTML =
+        '发现新版本: v' + esc(data.local_version) + ' → v' + esc(data.remote_version) +
+        '<br>更新说明: ' + esc(data.changelog) +
+        '<br><button class="confirm-btn" id="confirmUpdateBtn" type="button">立即更新</button>';
+      document.getElementById('confirmUpdateBtn').addEventListener('click', function () {
+        updateResult.className = 'update-result info';
+        updateResult.textContent = '正在下载并安装更新…';
+        PluginSDK.sendAction('do_update', _pendingUpdate);
+        _pendingUpdate = null;
+      });
+    });
+    PluginSDK.onAction('do_update', function (data) {
+      if (!data) return;
+      updateResult.className = data.ok ? 'update-result success' : 'update-result error';
+      updateResult.textContent = data.ok ? (data.message || '更新成功，请重启应用') : ('更新失败: ' + (data.error || '未知错误'));
+    });
+
+    /* ===== 弹窗按钮 ===== */
+    document.getElementById('btnTaskLog').addEventListener('click', function () {
+      PluginSDK.sendAction('open_task_logs');
+    });
+    document.getElementById('btnLiveLog').addEventListener('click', function () {
+      PluginSDK.sendAction('open_live_logs');
+    });
+
+    function esc(text) {
+      var d = document.createElement('div');
+      d.textContent = text || '';
+      return d.innerHTML;
+    }
+  </script>
+</body>
+</html>
