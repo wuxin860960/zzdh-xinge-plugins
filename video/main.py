@@ -29,7 +29,7 @@ from datetime import datetime
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.6"
+_PLUGIN_VERSION = "2.0.7"
 _PLUGIN_ID = "video"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -888,9 +888,11 @@ def _fetch_manifest(url):
             t.start()
         for t in threads:
             t.join(timeout=12)
-        for r in results:
-            if isinstance(r, dict) and r.get('version'):
-                return r
+        # 收集所有成功结果，取版本号最高的（raw CDN 可能缓存旧清单）
+        valid = [r for r in results if isinstance(r, dict) and r.get('version')]
+        if valid:
+            best = max(valid, key=lambda r: _parse_version(r.get('version')))
+            return best
     raise errors[0] if errors else RuntimeError('更新清单获取失败')
 
 
