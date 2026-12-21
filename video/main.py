@@ -28,7 +28,7 @@ from datetime import datetime
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.1"
+_PLUGIN_VERSION = "2.0.2"
 _PLUGIN_ID = "video"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
