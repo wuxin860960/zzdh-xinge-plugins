@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>XinGeAPI 视频插件</title>
+  <link rel="stylesheet" href="../../../plugin-sdk.css">
+  <style>
+    .announcement-bar {
+      background: rgba(13, 115, 119, 0.12);
+      border: 1px solid rgba(13, 115, 119, 0.3);
+      border-radius: 4px; padding: 6px 10px; margin-bottom: 10px;
+      font-size: 12px; color: var(--text-primary); word-break: break-all;
+    }
+    .announcement-icon { color: #0d7377; font-weight: bold; margin-right: 6px; }
+    .register-row { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 12px; color: var(--text-muted); }
+    .register-row a { color: #0d7377; text-decoration: none; }
+    .register-row a:hover { text-decoration: underline; }
+    .api-key-wrapper { position: relative; display: flex; align-items: center; }
+    .api-key-wrapper input { flex: 1; padding-right: 36px; }
+    .toggle-eye { position: absolute; right: 8px; background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 14px; padding: 2px 4px; line-height: 1; }
+    .toggle-eye:hover { color: var(--text-primary); }
+    .update-row { display: flex; gap: 8px; align-items: center; }
+    .update-row input { flex: 1; }
+    .update-row button { white-space: nowrap; padding: 5px 12px; }
+    .update-result { margin-top: 8px; font-size: 12px; line-height: 1.6; padding: 8px 10px; border-radius: 4px; display: none; }
+    .update-result.info { background: rgba(66,165,245,0.1); color: #42a5f5; display: block; }
+    .update-result.success { background: rgba(76,175,80,0.1); color: #4caf50; display: block; }
+    .update-result.error { background: rgba(255,82,82,0.1); color: #ff5252; display: block; }
+    .update-result .confirm-btn { margin-top: 6px; padding: 4px 16px; font-size: 12px; }
+    .hint-text { font-size: 11px; color: var(--text-muted); margin-top: 6px; line-height: 1.5; }
+    .action-buttons { display: flex; gap: 8px; margin-top: 12px; }
+    .action-buttons button { flex: 1; padding: 7px 0; font-size: 12px; }
+    .model-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; padding-left: 2px; }
+  </style>
+</head>
+<body>
+  <div class="announcement-bar" id="announcementBar">
+    <span class="announcement-icon">📢</span>
+    <span id="announcementText">加载公告中...</span>
+  </div>
+  <h3>XinGeAPI 视频插件</h3>
+
+  <div class="register-row">
+    <span>还没有账号？</span>
+    <a href="https://xingeapi.traesite.cn/" target="_blank">点击注册 XinGeAPI 账号</a>
+  </div>
+
+  <hr>
+
+  <div class="form-row">
+    <label class="form-label">API Key</label>
+    <div class="form-control">
+      <div class="api-key-wrapper">
+        <input type="password" id="apiKeyInput" placeholder="sk-xinge-...">
+        <button class="toggle-eye" id="toggleEye" type="button">&#128065;</button>
+      </div>
+      <div class="hint-text">在 xingeapi.traesite.cn 控制台创建。建议不设额度上限，否则额度耗尽后旧任务也无法查询/下载。视频插件独立填写，与图片插件不共享。</div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">服务节点</label>
+    <div class="form-control">
+      <select id="baseUrlSelect">
+        <option value="https://xingeapi.traesite.cn" selected>主节点</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">更新清单 URL</label>
+    <div class="form-control">
+      <div class="update-row">
+        <input type="text" id="manifestUrlInput" placeholder="留空则不检查在线更新">
+        <button id="checkUpdateBtn" type="button">检查插件更新</button>
+      </div>
+      <div class="update-result" id="updateResult"></div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">模型</label>
+    <div class="form-control">
+      <select id="modelSelect"></select>
+      <div class="model-desc" id="modelDesc"></div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">清晰度</label>
+    <div class="form-control"><select id="resSelect"></select></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">时长（秒）</label>
+    <div class="form-control"><select id="secondsSelect"></select></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">画幅比例</label>
+    <div class="form-control"><select id="ratioSelect">
+      <option value="16:9" selected>16:9</option>
+      <option value="9:16">9:16</option>
+      <option value="1:1">1:1</option>
+      <option value="4:3">4:3</option>
+      <option value="3:4">3:4</option>
+    </select></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">时长字段</label>
+    <div class="form-control">
+      <select id="fieldSelect">
+        <option value="seconds">seconds（默认）</option>
+        <option value="duration">duration（个别模型）</option>
+      </select>
+      <div class="hint-text">文档主流用 seconds；如某模型报错再切 duration</div>
+    </div>
+  </div>
+
+  <div class="form-row">
+    <label class="form-label">轮询间隔(秒)</label>
+    <div class="form-control"><input type="number" id="pollIntervalInput" min="5" max="300" step="1" value="12"></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">最长等待(小时)</label>
+    <div class="form-control"><input type="number" id="maxWaitInput" min="0.1" max="72" step="0.1" value="12"></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">请求超时(秒)</label>
+    <div class="form-control"><input type="number" id="requestTimeoutInput" min="30" max="999999" step="1" value="120"></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">下载超时(秒)</label>
+    <div class="form-control"><input type="number" id="downloadTimeoutInput" min="30" max="999999" step="1" value="900"></div>
+  </div>
+  <div class="form-row">
+    <label class="form-label">重试次数</label>
+    <div class="form-control"><input type="number" id="retryCountInput" min="0" max="10" step="1" value="2"></div>
+  </div>
+
+  <p class="hint-text">价格以 <a href="https://xingeapi.traesite.cn/pricing.html" target="_blank">XinGeAPI 站内价格</a> 为准；本插件显示的价格仅作快速参考。失败任务经服务方确认后自动退款。</p>
+
+  <div class="action-buttons">
+    <button id="btnTaskLog" type="button">任务日志 / 手动拉取</button>
+    <button id="btnLiveLog" type="button">实时日志</button>
+  </div>
+
+  <script src="../../../plugin-sdk.js"></script>
+  <script>
+    // 31 个视频模型：res=清晰度, maxS=最长秒, defS=默认秒, bill=计费, ref=参考素材（价格沿用现状）
+    var MODEL_DB = {
+      'Seedance2.6-1005-flash': {vendor:'Seedance',price:3.39,bill:'条',res:['720P'],maxS:30,defS:5,ref:'10图5音频',note:'3元/次'},
+      'Seedance2.6-flash':      {vendor:'Seedance',price:0.10,bill:'秒',res:['720P','1080P'],maxS:30,defS:5,ref:'多图参考',note:'0.1-0.4/秒'},
+      'Sseedance-2.6':          {vendor:'Seedance',price:0.40,bill:'秒',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:'视频参考+0.5/秒'},
+      'Seedance2.5-QUAN':       {vendor:'Seedance',price:0.20,bill:'秒',res:['480P','720P','1080P','4K'],maxS:30,defS:5,ref:'30图10视10音',note:'全分辨率'},
+      'Seedance2.5-flash-C':    {vendor:'Seedance',price:3.96,bill:'条',res:['720P'],maxS:30,defS:5,ref:'10图5音5视',note:'3.5元/次'},
+      'Seedance2.5-5Y':         {vendor:'Seedance',price:5.66,bill:'条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:'原生人脸'},
+      'Seedance2.5-480':        {vendor:'Seedance',price:4.53,bill:'条',res:['480P'],maxS:30,defS:5,ref:'30图10音频',note:''},
+      'Seedance2.5-FLS':        {vendor:'Seedance',price:5.09,bill:'条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
+      'seedance-2.5-flash-480p':{vendor:'Seedance',price:0.10,bill:'秒',res:['480P'],maxS:30,defS:5,ref:'10图5音频',note:''},
+      'seedance-2.5-flash-720p':{vendor:'Seedance',price:0.30,bill:'秒',res:['720P'],maxS:30,defS:5,ref:'30图10音频',note:''},
+      'seedance-2.5-YZ':        {vendor:'Seedance',price:0.40,bill:'秒',res:['720P'],maxS:30,defS:5,ref:'多图参考',note:''},
+      'sd-2.5-480p':            {vendor:'Seedance',price:0.20,bill:'秒',res:['480P'],maxS:30,defS:5,ref:'30图',note:''},
+      'sd-2.5-flash-480p':      {vendor:'Seedance',price:0.10,bill:'秒',res:['480P'],maxS:30,defS:5,ref:'30图10音频',note:''},
+      'my-2.5-quan':            {vendor:'Seedance',price:0.20,bill:'秒',res:['480P','720P','1080P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
+      'dr-2.5-m-720p':          {vendor:'Seedance',price:0.40,bill:'秒',res:['720P'],maxS:30,defS:5,ref:'30图',note:''},
+      'ml-2.5-t-720p':          {vendor:'Seedance',price:6.79,bill:'条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:'原生人脸'},
+      'j-2.5-720':              {vendor:'Seedance',price:5.66,bill:'条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
+      'mj-2.5-m1-720p':         {vendor:'Seedance',price:0.40,bill:'秒',res:['720P'],maxS:30,defS:5,ref:'30图10音频',note:'不卡脸'},
+      'mj-2.6-m':               {vendor:'Seedance',price:0.40,bill:'秒',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
+      'xinghe-2.5-5Y':          {vendor:'Seedance',price:5.66,bill:'条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
+      'Seedance2.0-933':        {vendor:'Seedance',price:0.16,bill:'秒',res:['480P','720P','1080P'],maxS:15,defS:5,ref:'9图3音3视',note:''},
+      'Seedance2.0-fast2':      {vendor:'Seedance',price:1.10,bill:'条',res:['720P'],maxS:15,defS:5,ref:'9图',note:'1元/次'},
+      'Seedance-2.0-mini':      {vendor:'Seedance',price:0.50,bill:'条',res:['720P'],maxS:15,defS:5,ref:'9图',note:''},
+      's-2.0-t-720p':           {vendor:'Seedance',price:3.39,bill:'条',res:['720P'],maxS:15,defS:5,ref:'9图',note:'满血933'},
+      '2.0mini-t-720p':         {vendor:'Seedance',price:1.40,bill:'条',res:['720P'],maxS:15,defS:5,ref:'9图',note:''},
+      'xinghe2.0-1.2':          {vendor:'Seedance',price:1.30,bill:'条',res:['720P'],maxS:15,defS:5,ref:'9图',note:'不卡脸'},
+      'xinyao-2.0-720p-TJ':     {vendor:'Seedance',price:0.20,bill:'秒',res:['720P'],maxS:15,defS:5,ref:'9图3音频',note:''},
+      'Minimax-H3':             {vendor:'MiniMax',price:0.07,bill:'秒',res:['768P'],maxS:15,defS:5,ref:'9图3音频',note:'素材≤50M'},
+      'Minimax-H3-new':         {vendor:'MiniMax',price:0.05,bill:'秒',res:['480P','608P','768P'],maxS:15,defS:5,ref:'9图3音频',note:''},
+      'HappyWan-Prime':         {vendor:'Wan',price:0.20,bill:'秒',res:['480P','720P','1080P'],maxS:45,defS:5,ref:'50图10音10视',note:''},
+      'HappyWan-new':           {vendor:'Wan',price:0.10,bill:'秒',res:['480P','720P','1080P'],maxS:45,defS:5,ref:'50图10音频',note:''},
+      'HappyWan480':            {vendor:'Wan',price:3.09,bill:'条',res:['480P'],maxS:45,defS:5,ref:'50图10音频',note:''},
+      'kf-HappyWan':            {vendor:'Wan',price:0.20,bill:'秒',res:['480P','720P','1080P'],maxS:45,defS:5,ref:'50图10音10视',note:''}
+    };
+    var DEFAULT_MODEL = 'Seedance2.6-flash';
+    var _isInitializing = true;
+    var _saveTimer = null;
+
+    var apiKeyInput = document.getElementById('apiKeyInput');
+    var toggleEye = document.getElementById('toggleEye');
+    var baseUrlSelect = document.getElementById('baseUrlSelect');
+    var manifestUrlInput = document.getElementById('manifestUrlInput');
+    var checkUpdateBtn = document.getElementById('checkUpdateBtn');
+    var updateResult = document.getElementById('updateResult');
+    var modelSelect = document.getElementById('modelSelect');
+    var modelDesc = document.getElementById('modelDesc');
+    var resSelect = document.getElementById('resSelect');
+    var secondsSelect = document.getElementById('secondsSelect');
+    var ratioSelect = document.getElementById('ratioSelect');
+    var fieldSelect = document.getElementById('fieldSelect');
+    var pollIntervalInput = document.getElementById('pollIntervalInput');
+    var maxWaitInput = document.getElementById('maxWaitInput');
+    var requestTimeoutInput = document.getElementById('requestTimeoutInput');
+    var downloadTimeoutInput = document.getElementById('downloadTimeoutInput');
+    var retryCountInput = document.getElementById('retryCountInput');
+
+    function setSelectValue(selectEl, value) {
+      if (value == null) return;
+      var strVal = String(value);
+      for (var i = 0; i < selectEl.options.length; i++) {
+        if (selectEl.options[i].value === strVal) { selectEl.selectedIndex = i; return; }
+      }
+    }
+    function initModelSelect() {
+      modelSelect.innerHTML = '';
+      Object.keys(MODEL_DB).forEach(function(name) {
+        var cfg = MODEL_DB[name];
+        var opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name + '  ¥' + cfg.price + '/' + cfg.bill;
+        modelSelect.appendChild(opt);
+      });
+      modelSelect.value = DEFAULT_MODEL;
+      onModelChange();
+    }
+    function fillSelect(sel, values, selected) {
+      sel.innerHTML = '';
+      values.forEach(function(v) {
+        var opt = document.createElement('option');
+        opt.value = v; opt.textContent = v;
+        if (String(v) === String(selected)) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+    function onModelChange() {
+      var name = modelSelect.value;
+      var cfg = MODEL_DB[name];
+      if (!cfg) return;
+      modelDesc.textContent = cfg.vendor + ' · ¥' + cfg.price + '/' + cfg.bill + ' · ' + cfg.ref + (cfg.note ? ' · ' + cfg.note : '');
+      fillSelect(resSelect, cfg.res, cfg.res[0]);
+      var secs = [];
+      for (var s = 3; s <= cfg.maxS; s += 1) secs.push(s);
+      if (secs.indexOf(cfg.defS) < 0) secs.push(cfg.defS);
+      secs.sort(function(a,b){return a-b;});
+      fillSelect(secondsSelect, secs, cfg.defS);
+      if (!_isInitializing) {
+        PluginSDK.saveParam('model', name);
+        PluginSDK.saveParam('resolution', resSelect.value);
+        PluginSDK.saveParam('seconds', secondsSelect.value);
+      }
+    }
+    function scheduleSave(delay) {
+      if (_saveTimer) clearTimeout(_saveTimer);
+      _saveTimer = setTimeout(saveAllParamsNow, delay || 80);
+    }
+    function saveAllParamsNow() {
+      var key = String(apiKeyInput.value || '').trim();
+      if (key && !/^[*•●·]+$/.test(key)) PluginSDK.saveParam('api_key', key);
+      PluginSDK.saveParam('base_url', baseUrlSelect.value.trim());
+      PluginSDK.saveParam('update_manifest_url', manifestUrlInput.value.trim());
+      PluginSDK.saveParam('model', modelSelect.value);
+      PluginSDK.saveParam('resolution', resSelect.value);
+      PluginSDK.saveParam('seconds', secondsSelect.value);
+      PluginSDK.saveParam('ratio', ratioSelect.value);
+      PluginSDK.saveParam('duration_field', fieldSelect.value);
+      PluginSDK.saveParam('poll_interval', parseInt(pollIntervalInput.value) || 12);
+      PluginSDK.saveParam('max_wait_hours', parseFloat(maxWaitInput.value) || 12);
+      PluginSDK.saveParam('request_timeout', parseInt(requestTimeoutInput.value) || 120);
+      PluginSDK.saveParam('download_timeout', parseInt(downloadTimeoutInput.value) || 900);
+      PluginSDK.saveParam('retry_count', parseInt(retryCountInput.value) || 0);
+    }
+    initModelSelect();
+
+    toggleEye.addEventListener('click', function () {
+      apiKeyInput.type = (apiKeyInput.type === 'password') ? 'text' : 'password';
+      toggleEye.textContent = (apiKeyInput.type === 'text') ? '\uD83D\uDE48' : '\uD83D\uDC41';
+    });
+    apiKeyInput.addEventListener('input', function(){ scheduleSave(120); });
+    baseUrlSelect.addEventListener('change', function(){ scheduleSave(40); });
+    manifestUrlInput.addEventListener('input', function(){ scheduleSave(120); });
+    modelSelect.addEventListener('change', function(){ onModelChange(); scheduleSave(40); });
+    resSelect.addEventListener('change', function(){ scheduleSave(40); });
+    secondsSelect.addEventListener('change', function(){ scheduleSave(40); });
+    ratioSelect.addEventListener('change', function(){ scheduleSave(40); });
+    fieldSelect.addEventListener('change', function(){ scheduleSave(40); });
+    pollIntervalInput.addEventListener('change', function(){ scheduleSave(40); });
+    maxWaitInput.addEventListener('change', function(){ scheduleSave(40); });
+    requestTimeoutInput.addEventListener('change', function(){ scheduleSave(40); });
+    downloadTimeoutInput.addEventListener('change', function(){ scheduleSave(40); });
+    retryCountInput.addEventListener('change', function(){ scheduleSave(40); });
+
+    PluginSDK.onReady(function(params) {
+      params = params || {};
+      if (params.api_key) apiKeyInput.value = params.api_key;
+      if (params.base_url) setSelectValue(baseUrlSelect, params.base_url);
+      if (params.update_manifest_url) manifestUrlInput.value = params.update_manifest_url;
+      if (params.model && MODEL_DB[params.model]) modelSelect.value = params.model;
+      onModelChange();
+      setSelectValue(resSelect, params.resolution || resSelect.value);
+      if (params.seconds) setSelectValue(secondsSelect, params.seconds);
+      if (params.ratio) setSelectValue(ratioSelect, params.ratio);
+      if (params.duration_field) fieldSelect.value = params.duration_field;
+      if (params.poll_interval != null) pollIntervalInput.value = params.poll_interval;
+      if (params.max_wait_hours != null) maxWaitInput.value = params.max_wait_hours;
+      if (params.request_timeout != null) requestTimeoutInput.value = params.request_timeout;
+      if (params.download_timeout != null) downloadTimeoutInput.value = params.download_timeout;
+      if (params.retry_count != null) retryCountInput.value = params.retry_count;
+      PluginSDK.sendAction('get_announcement');
+      _isInitializing = false;
+    });
+
+    PluginSDK.onRequestParams(function() {
+      return {
+        api_key: apiKeyInput.value.trim(),
+        base_url: baseUrlSelect.value.trim(),
+        model: modelSelect.value,
+        resolution: resSelect.value,
+        seconds: secondsSelect.value,
+        ratio: ratioSelect.value,
+        duration_field: fieldSelect.value,
+        poll_interval: parseInt(pollIntervalInput.value) || 12,
+        max_wait_hours: parseFloat(maxWaitInput.value) || 12,
+        request_timeout: parseInt(requestTimeoutInput.value) || 120,
+        download_timeout: parseInt(downloadTimeoutInput.value) || 900,
+        retry_count: parseInt(retryCountInput.value) || 0
+      };
+    });
+
+    PluginSDK.onAction('get_announcement', function (data) {
+      document.getElementById('announcementText').textContent =
+        (data && data.ok && data.content) ? data.content : '价格以站内为准，失败自动退款，请谨慎辨别中转平台。';
+    });
+
+    /* ===== 更新检查 ===== */
+    var _pendingUpdate = null;
+    checkUpdateBtn.addEventListener('click', function () {
+      checkUpdateBtn.disabled = true;
+      checkUpdateBtn.textContent = '检查中…';
+      updateResult.className = 'update-result info';
+      updateResult.textContent = '正在获取更新清单…';
+      PluginSDK.saveParam('update_manifest_url', manifestUrlInput.value.trim());
+      PluginSDK.sendAction('check_update');
+    });
+    PluginSDK.onAction('check_update', function (data) {
+      checkUpdateBtn.disabled = false;
+      checkUpdateBtn.textContent = '检查插件更新';
+      if (!data || !data.ok) {
+        updateResult.className = 'update-result error';
+        updateResult.textContent = data ? data.error : '请求失败';
+        return;
+      }
+      if (!data.has_update) {
+        updateResult.className = 'update-result success';
+        updateResult.textContent = data.message || '已是最新版本';
+        return;
+      }
+      _pendingUpdate = { download_url: data.download_url, sha256: data.sha256 };
+      updateResult.className = 'update-result info';
+      updateResult.innerHTML =
+        '发现新版本: v' + esc(data.local_version) + ' → v' + esc(data.remote_version) +
+        '<br>更新说明: ' + esc(data.changelog) +
+        '<br><button class="confirm-btn" id="confirmUpdateBtn" type="button">立即更新</button>';
+      document.getElementById('confirmUpdateBtn').addEventListener('click', function () {
+        updateResult.className = 'update-result info';
+        updateResult.textContent = '正在下载并安装更新…';
+        PluginSDK.sendAction('do_update', _pendingUpdate);
+        _pendingUpdate = null;
+      });
+    });
+    PluginSDK.onAction('do_update', function (data) {
+      if (!data) return;
+      updateResult.className = data.ok ? 'update-result success' : 'update-result error';
+      updateResult.textContent = data.ok ? (data.message || '更新成功，请重启应用') : ('更新失败: ' + (data.error || '未知错误'));
+    });
+
+    /* ===== 弹窗按钮 ===== */
+    document.getElementById('btnTaskLog').addEventListener('click', function () {
+      PluginSDK.sendAction('open_task_logs');
+    });
+    document.getElementById('btnLiveLog').addEventListener('click', function () {
+      PluginSDK.sendAction('open_live_logs');
+    });
+
+    function esc(text) { var d = document.createElement('div'); d.textContent = text || ''; return d.innerHTML; }
+  </script>
+</body>
+</html>
