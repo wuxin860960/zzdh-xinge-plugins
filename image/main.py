@@ -30,7 +30,7 @@ from io import BytesIO
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.0.2"
+_PLUGIN_VERSION = "2.0.1"
 _PLUGIN_ID = "image"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
@@ -115,7 +115,7 @@ _DEFAULT_PARAMS = {
     'request_timeout': 120,
     'download_timeout': 300,
     'retry_count': 2,
-    'update_manifest_url': '',
+    'update_manifest_url': 'https://raw.githubusercontent.com/wuxin860960/zzdh-xinge-plugins/main/dist/manifest_image.json?t=1',
 }
 
 # ==================== 实时日志缓冲 ====================
