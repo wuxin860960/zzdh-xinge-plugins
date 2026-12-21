@@ -951,7 +951,7 @@ def _check_update_available():
 
 def _execute_update(download_url, expected_sha256=''):
     if not download_url:
-        return {{'ok': False, 'error': '更新清单未提供下载地址'}}
+        return {'ok': False, 'error': '更新清单未提供下载地址'}
     tmp_zip = _plugin_dir / "_xinge_update_tmp.zip"
     try:
         try:
@@ -964,12 +964,12 @@ def _execute_update(download_url, expected_sha256=''):
             data = base64.b64decode(obj['content'])
         tmp_zip.write_bytes(data)
         if expected_sha256 and _compute_sha256(tmp_zip).lower() != str(expected_sha256).lower():
-            return {{'ok': False, 'error': '更新包 SHA256 校验失败'}}
+            return {'ok': False, 'error': '更新包 SHA256 校验失败'}
         with zipfile.ZipFile(tmp_zip) as zf:
             zf.extractall(str(_plugin_dir))
-        return {{'ok': True, 'message': '更新成功，请重启字字动画'}}
+        return {'ok': True, 'message': '更新成功，请重启字字动画'}
     except Exception as e:
-        return {{'ok': False, 'error': f'更新失败: {{e}}'}}
+        return {'ok': False, 'error': f'更新失败: {e}'}
     finally:
         try:
             if tmp_zip.exists():
