@@ -30,7 +30,7 @@ from io import BytesIO
 import requests
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.1.4"
+_PLUGIN_VERSION = "2.1.5"
 _PLUGIN_ID = "image"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
