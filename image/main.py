@@ -486,7 +486,7 @@ def _extract_images(data):
 def get_info():
     return {
         "name": "XinGeAPI 图片",
-        "description": ("XinGeAPI 生图：gpt-image-2.6/2.5 系列，1K/2K/4K，文生图+图生图，¥0.03/次起\n"
+        "description": ("XinGeAPI 生图：gpt-image-2.6/2.5 系列，1K/2K/4K，文生图+图生图，¥0.034/次起（普通用户实际售价）\n"
                         "注意：软件未与任何中转平台达成合作，不对任何中转平台的安全性负责，请谨慎辨别。"),
         "version": _PLUGIN_VERSION,
         "author": "xingeapi.traesite.cn",

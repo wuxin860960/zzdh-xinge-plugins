@@ -532,7 +532,7 @@ def _parse_task(data):
 def get_info():
     return {
         "name": "XinGeAPI 视频",
-        "description": ("XinGeAPI 生视频：31 模型（Seedance2.6/2.5/2.0 / MiniMax / Wan），异步任务+失败退款，支持首帧/尾帧/多图/音频参考\n"
+        "description": ("XinGeAPI 生视频：28 模型（Seedance2.6/2.5/2.0 / MiniMax / Wan），异步任务+失败退款，支持首帧/尾帧/多图/音频参考\n"
                         "注意：软件未与任何中转平台达成合作，不对任何中转平台的安全性负责，请谨慎辨别。"),
         "version": _PLUGIN_VERSION,
         "author": "xingeapi.traesite.cn",
