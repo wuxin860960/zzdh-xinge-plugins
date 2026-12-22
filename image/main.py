@@ -426,6 +426,45 @@ def _save_image_from_url(url, output_dir, viewer_index, timeout=300):
     return _save_image_bytes(resp.content, output_dir, viewer_index)
 
 
+def _friendly_api_error(status, body):
+    """把服务端错误响应转成简洁中文提示；余额不足直接提示，不吐原始 JSON。"""
+    msg, code = '', ''
+    try:
+        obj = json.loads(body) if body else {}
+        if isinstance(obj, dict):
+            err = obj.get('error')
+            if isinstance(err, dict):
+                msg = str(err.get('message') or '')
+                code = str(err.get('code') or '')
+            else:
+                msg = str(obj.get('message') or '')
+                code = str(obj.get('code') or '')
+    except Exception:
+        pass
+    low = (code + ' ' + msg).lower()
+    if '余额不足' in msg or 'insufficient_balance' in low or 'insufficient_quota' in low:
+        need = re.search(r'(?:本次需(?:预扣)?|需预扣|需)\s*¥?\s*(\d+(?:\.\d+)?)', msg)
+        bal = re.search(r'(?:当前可用|可用余额|本金余额|当前余额|余额)\s*¥?\s*(\d+(?:\.\d+)?)', msg)
+        gap = re.search(r'还差\s*¥?\s*(\d+(?:\.\d+)?)', msg)
+        parts = []
+        if need:
+            parts.append('本次需 ¥' + need.group(1))
+        if bal:
+            parts.append('当前余额 ¥' + bal.group(1))
+        if gap:
+            parts.append('还差 ¥' + gap.group(1))
+        return "NO_RETRY:::余额不足" + ('（' + '，'.join(parts) + '）' if parts else '') + '，请先充值后重试'
+    if status == 402:
+        return "NO_RETRY:::余额不足，请先充值后重试"
+    if status == 400:
+        return f"NO_RETRY:::参数错误（HTTP 400，不扣费）: {msg or body[:200]}"
+    if status == 403:
+        if msg:
+            return f"NO_RETRY:::API 拒绝（HTTP 403）: {msg}"
+        return "NO_RETRY:::无权限：IP白名单/模型范围/分组限制（HTTP 403）"
+    return f"API 返回 HTTP {status}: {msg or body[:200]}"
+
+
 def _request_with_retry(method, url, max_retries=3, retry_delay=6, **kwargs):
     for attempt in range(max_retries):
         resp = method(url, **kwargs)
@@ -609,23 +648,7 @@ def generate(context):
             _log(f"HTTP {resp.status_code}: {body}", 'ERROR')
             if resp.status_code == 401:
                 raise Exception("PLUGIN_ERROR:::API Key 无效/过期/额度用尽（HTTP 401）")
-            if resp.status_code == 402:
-                raise Exception("PLUGIN_ERROR:::账户余额不足（HTTP 402）")
-            if resp.status_code == 403:
-                try:
-                    _err = (json.loads(body).get('error') or {}) if body else {}
-                except Exception:
-                    _err = {}
-                _code = str(_err.get('code') or '')
-                _msg = str(_err.get('message') or '')
-                if 'insufficient_balance' in _code or '余额不足' in _msg:
-                    raise Exception("NO_RETRY:::账户余额不足（HTTP 403）: " + (_msg or '请先在控制台「钱包」充值'))
-                if _msg:
-                    raise Exception("NO_RETRY:::API 拒绝（HTTP 403）: " + _msg)
-                raise Exception("NO_RETRY:::无权限：IP白名单/模型范围/分组限制（HTTP 403）")
-            if resp.status_code == 400:
-                raise Exception(f"NO_RETRY:::参数错误（HTTP 400）: {body}")
-            raise Exception(f"API 返回 HTTP {resp.status_code}: {body}")
+            raise Exception(_friendly_api_error(resp.status_code, body))
 
         cost = resp.headers.get('X-Xinge-Cost', '')
         if cost:
