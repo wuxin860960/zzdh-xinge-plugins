@@ -994,6 +994,123 @@ def _execute_update(download_url, expected_sha256=''):
 
 
 
+
+# ==================== 主动更新通知（准推送） ====================
+import subprocess as _subprocess
+
+_UPDATE_STATE_FILE = _plugin_dir / '.xinge_update_state.json'
+_AUTO_UPDATE_INTERVAL = 600   # 后台每 10 分钟检查一次 GitHub 清单
+_NOTIFY_COOLDOWN = 86400      # 同一版本 24 小时内不重复弹通知
+_AUTO_UPDATE_THREAD_STARTED = False
+
+
+def _read_update_state():
+    try:
+        if _UPDATE_STATE_FILE.exists():
+            return json.loads(_UPDATE_STATE_FILE.read_text(encoding='utf-8')) or {}
+    except Exception:
+        pass
+    return {}
+
+
+def _write_update_state(obj):
+    try:
+        _UPDATE_STATE_FILE.write_text(json.dumps(obj, ensure_ascii=False), encoding='utf-8')
+    except Exception:
+        pass
+
+
+def _notify_enabled():
+    try:
+        v = get_params().get('desktop_notify', True)
+    except Exception:
+        v = True
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() not in ('0', 'false', 'off', 'no', '关闭')
+
+
+def _xml_text(s):
+    return (str(s or '').replace('&', '&amp;').replace('<', '&lt;')
+            .replace('>', '&gt;').replace('"', '&quot;').replace("'", '&apos;'))
+
+
+def _show_desktop_toast(title, message):
+    """Win10/11 系统通知；静默无黑窗，任何异常都不影响插件。"""
+    try:
+        if os.name != 'nt':
+            return False
+        xml = ('<toast><visual><binding template="ToastGeneric">'
+               '<text>' + _xml_text(title) + '</text>'
+               '<text>' + _xml_text(message) + '</text>'
+               '</binding></visual></toast>')
+        ps = (
+            "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.UI.Notifications.ToastNotification,Windows.UI.Notifications,ContentType=WindowsRuntime] | Out-Null; "
+            "[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom,ContentType=WindowsRuntime] | Out-Null; "
+            "$xml = '" + xml + "'; "
+            "$doc = New-Object Windows.Data.Xml.Dom.XmlDocument; $doc.LoadXml($xml); "
+            "$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; "
+            "$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app); "
+            "$toast = New-Object Windows.UI.Notifications.ToastNotification($doc); "
+            "$notifier.Show($toast)"
+        )
+        flags = getattr(_subprocess, 'CREATE_NO_WINDOW', 0)
+        _subprocess.Popen(
+            ['powershell', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps],
+            creationflags=flags,
+            stdout=_subprocess.DEVNULL, stderr=_subprocess.DEVNULL,
+        )
+        return True
+    except Exception:
+        return False
+
+
+def _auto_update_check(force=False):
+    st = _read_update_state()
+    now = time.time()
+    if not force and now - float(st.get('checked_at') or 0) < _AUTO_UPDATE_INTERVAL:
+        return st
+    res = _check_update_available()
+    st = {'checked_at': now, 'local_version': _PLUGIN_VERSION, 'has_update': False,
+          'notified_version': st.get('notified_version', ''),
+          'notified_at': st.get('notified_at', 0)}
+    if res.get('ok') and res.get('has_update'):
+        for k in ('remote_version', 'changelog', 'download_url', 'sha256'):
+            st[k] = res.get(k)
+        st['has_update'] = True
+        remote = str(st.get('remote_version') or '')
+        last_ver = str(st.get('notified_version') or '')
+        last_at = float(st.get('notified_at') or 0)
+        if _notify_enabled() and remote and (last_ver != remote or now - last_at > _NOTIFY_COOLDOWN):
+            _show_desktop_toast(
+                f"XinGeAPI图片插件有新版本 v{remote}",
+                f'当前 v{_PLUGIN_VERSION} → v{remote}，打开插件设置点「立即更新」',
+            )
+            st['notified_version'] = remote
+            st['notified_at'] = now
+    _write_update_state(st)
+    return st
+
+
+def _auto_update_loop():
+    time.sleep(5)
+    while True:
+        try:
+            _auto_update_check()
+        except Exception:
+            pass
+        time.sleep(_AUTO_UPDATE_INTERVAL)
+
+
+def _start_auto_update():
+    global _AUTO_UPDATE_THREAD_STARTED
+    if _AUTO_UPDATE_THREAD_STARTED:
+        return
+    _AUTO_UPDATE_THREAD_STARTED = True
+    threading.Thread(target=_auto_update_loop, name='XinGeAutoUpdate', daemon=True).start()
+
+
 def handle_action(action, data=None):
     if data is None:
         data = {}
@@ -1030,7 +1147,21 @@ def handle_action(action, data=None):
     elif action == 'get_defaults':
         return {'ok': True, 'params': _DEFAULT_PARAMS}
     elif action == 'check_update':
-        return _check_update_available()
+        res = _check_update_available()
+        if res.get('ok') and not res.get('error'):
+            _write_update_state({'checked_at': time.time(), 'local_version': _PLUGIN_VERSION,
+                                 'has_update': bool(res.get('has_update')),
+                                 'remote_version': res.get('remote_version', ''),
+                                 'changelog': res.get('changelog', ''),
+                                 'download_url': res.get('download_url', ''),
+                                 'sha256': res.get('sha256', '')})
+        return res
+    elif action == 'get_update_state':
+        st = _auto_update_check()
+        st['local_version'] = _PLUGIN_VERSION
+        return {'ok': True, **st}
     elif action == 'do_update':
         return _execute_update(data.get('download_url', ''), data.get('sha256', ''))
     return {'ok': False, 'error': f'未知动作: {action}'}
+
+_start_auto_update()

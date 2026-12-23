@@ -73,10 +73,11 @@
       <div class="update-row">
         <button id="checkUpdateBtn" type="button">检查更新</button>
         <button id="refreshModelsBtn" type="button">刷新模型</button>
+        <label style="font-size:12px;display:flex;align-items:center;gap:4px;white-space:nowrap;"><input type="checkbox" id="desktopNotifyChk" checked> 桌面通知</label>
       </div>
       <div class="update-result" id="updateResult"></div>
       <div class="update-result" id="modelResult"></div>
-      <div class="hint-text">检查更新：从 GitHub 拉取插件新版本；刷新模型：从 xingeapi.traesite.cn 仅拉取视频模型，新模型价格以站内为准。</div>
+      <div class="hint-text">打开插件页会自动检查更新，发现新版本时桌面弹通知提醒（可关闭）；刷新模型：从 xingeapi.traesite.cn 仅拉取视频模型，新模型价格以站内为准。</div>
       <input type="hidden" id="manifestUrlInput">
     </div>
   </div>
@@ -281,6 +282,11 @@ var MODEL_DB = {
     downloadTimeoutInput.addEventListener('change', function(){ scheduleSave(40); });
     retryCountInput.addEventListener('change', function(){ scheduleSave(40); });
 
+    var desktopNotifyChk = document.getElementById('desktopNotifyChk');
+    desktopNotifyChk.addEventListener('change', function () {
+      PluginSDK.saveParam('desktop_notify', desktopNotifyChk.checked ? '1' : '0');
+    });
+
     PluginSDK.onReady(function(params) {
       params = params || {};
       if (params.api_key) apiKeyInput.value = params.api_key;
@@ -296,7 +302,11 @@ var MODEL_DB = {
       if (params.request_timeout != null) requestTimeoutInput.value = params.request_timeout;
       if (params.download_timeout != null) downloadTimeoutInput.value = params.download_timeout;
       if (params.retry_count != null) retryCountInput.value = params.retry_count;
+      var dn = params.desktop_notify;
+      desktopNotifyChk.checked = dn === undefined ? true :
+        (dn !== false && String(dn).toLowerCase() !== '0' && String(dn).toLowerCase() !== 'false');
       PluginSDK.sendAction('get_announcement');
+      setTimeout(function () { PluginSDK.sendAction('check_update'); }, 600);
       _isInitializing = false;
     });
 
@@ -313,7 +323,8 @@ var MODEL_DB = {
         max_wait_hours: parseFloat(maxWaitInput.value) || 12,
         request_timeout: parseInt(requestTimeoutInput.value) || 120,
         download_timeout: parseInt(downloadTimeoutInput.value) || 900,
-        retry_count: parseInt(retryCountInput.value) || 0
+        retry_count: parseInt(retryCountInput.value) || 0,
+        desktop_notify: desktopNotifyChk.checked ? '1' : '0'
       };
     });
 
