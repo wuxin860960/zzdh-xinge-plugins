@@ -1,6 +1,6 @@
 {
-  "version": "2.1.5",
-  "changelog": "video 插件自动构建 2.1.5（commit a1b19627）",
-  "download_url": "https://raw.githubusercontent.com/wuxin860960/zzdh-xinge-plugins/main/dist/xinge_video_plugin.zip?t=a1b19627",
-  "sha256": "05f933bcd422677c23aa69e60ef961bca4bd5c0f115aa7480ea290ad4b200a08"
+  "version": "2.1.6",
+  "changelog": "video 插件自动构建 2.1.6（commit aee5c1f6）",
+  "download_url": "https://raw.githubusercontent.com/wuxin860960/zzdh-xinge-plugins/main/dist/xinge_video_plugin.zip?t=aee5c1f6",
+  "sha256": "0e6256c093d843bb6023e3ba46da065da347c5026ef03df3f881587fbd5c171d"
 }
