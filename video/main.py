@@ -28,6 +28,42 @@ from datetime import datetime
 
 import requests
 
+def _is_proxy_error(exc):
+    """识别本机代理端口失效（如 Clash 退出后的 WinError 10061 / ProxyError）。"""
+    msg = str(exc)
+    return ('ProxyError' in type(exc).__name__
+            or 'Cannot connect to proxy' in msg
+            or '10061' in msg
+            or '代理' in msg)
+
+
+def _http_call(method, url, **kwargs):
+    """默认走系统代理；若本地代理不可用则自动绕过环境变量直连重试一次。"""
+    try:
+        return requests.request(method, url, **kwargs)
+    except Exception as exc:
+        if not _is_proxy_error(exc):
+            raise
+        session = requests.Session()
+        session.trust_env = False
+        try:
+            return session.request(method, url, **kwargs)
+        except Exception as exc2:
+            if _is_proxy_error(exc2):
+                raise RuntimeError(
+                    '本地代理不可用（WinError 10061）：请关闭系统代理或启动代理软件，'
+                    '再重启字字动画；如必须使用代理请确认代理端口与软件设置一致'
+                ) from exc2
+            raise
+
+
+def _http_get(url, **kwargs):
+    return _http_call('GET', url, **kwargs)
+
+
+def _http_post(url, **kwargs):
+    return _http_call('POST', url, **kwargs)
+
 _PLUGIN_FILE = __file__
 _PLUGIN_VERSION = "2.1.6"
 _PLUGIN_ID = "video"
@@ -395,7 +431,7 @@ def _upload_to_host(path, timeout=90):
         if not os.path.exists(clean) or os.path.getsize(clean) == 0:
             return None
         with open(clean, 'rb') as f:
-            resp = requests.post(IMAGE_PROXY, files={'file': (os.path.basename(clean), f)}, timeout=timeout)
+            resp = _http_post(IMAGE_PROXY, files={'file': (os.path.basename(clean), f)}, timeout=timeout)
         if resp.status_code == 200:
             url = resp.json().get('url')
             if url:
@@ -459,7 +495,7 @@ def _download_video(url, output_path, headers=None, timeout=900):
     h = {'User-Agent': 'Mozilla/5.0', 'Accept': '*/*'}
     if headers:
         h.update(headers)
-    resp = requests.get(url, headers=h, stream=True, timeout=timeout, allow_redirects=True)
+    resp = _http_get(url, headers=h, stream=True, timeout=timeout, allow_redirects=True)
     if resp.status_code != 200:
         raise Exception(f"视频下载失败 HTTP {resp.status_code}")
     total = 0
@@ -737,7 +773,7 @@ def generate(context):
         while time.time() < deadline:
             time.sleep(poll_interval)
             try:
-                pr = requests.get(poll_url, headers=headers, timeout=timeout)
+                pr = _http_get(poll_url, headers=headers, timeout=timeout)
             except Exception as e:
                 error_count += 1
                 _log(f"查询异常({error_count}/5): {e}", 'WARNING')
@@ -856,7 +892,7 @@ def _fetch_with_retry(url, timeouts=(10, 10)):
     last = None
     for i, to in enumerate(timeouts):
         try:
-            r = requests.get(url, timeout=to,
+            r = _http_get(url, timeout=to,
                              headers={'User-Agent': 'ZZDH-XinGe-Plugin/2.6'})
             r.raise_for_status()
             return r
@@ -989,7 +1025,7 @@ def _catalog_row_to_model(m):
 def _fetch_models_from_catalog():
     """从站点 /api/catalog 拉实时视频模型（含普通用户实际售价与上下架状态）。"""
     origin, _ = _site_origin()
-    resp = requests.get(origin + '/api/catalog', timeout=20)
+    resp = _http_get(origin + '/api/catalog', timeout=20)
     resp.raise_for_status()
     cat = resp.json()
     if not cat.get('ok') or not isinstance(cat.get('models'), list):
@@ -1003,7 +1039,7 @@ def _key_allowed_ids(key, base):
     if not key:
         return None
     try:
-        resp = requests.get(
+        resp = _http_get(
             base + '/v1/models',
             headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
             timeout=20,
@@ -1042,7 +1078,7 @@ def _fetch_models_from_api():
     if not key:
         return None, '实时目录获取失败，且未填写 API Key', {}
     try:
-        resp = requests.get(
+        resp = _http_get(
             base + '/v1/models',
             headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
             timeout=25,
