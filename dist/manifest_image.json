@@ -1,6 +1,6 @@
 {
-  "version": "2.1.7",
-  "changelog": "image 插件自动构建 2.1.7（commit ec76aec6）",
-  "download_url": "https://raw.githubusercontent.com/wuxin860960/zzdh-xinge-plugins/main/dist/xinge_image_plugin.zip?t=ec76aec6",
-  "sha256": "58b315f876a38e7b34aab0cfeee07e538cdbe4366f05cdbbb259821528e97c0a"
+  "version": "2.1.8",
+  "changelog": "image 插件自动构建 2.1.8（commit cc3656da）",
+  "download_url": "https://raw.githubusercontent.com/wuxin860960/zzdh-xinge-plugins/main/dist/xinge_image_plugin.zip?t=cc3656da",
+  "sha256": "e003f0438a8403e85680de7efd1bc244e7b320dd5da6186eb16063efd13695c0"
 }
