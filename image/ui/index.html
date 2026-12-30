@@ -174,6 +174,15 @@ var MODEL_DB = {
       'gpt-image-2.6-flare-特价': {vendor:'OpenAI', price:0.034, priceType:'次', priceText:'¥0.034/次', desc:'1K/2K/4K 均一价 · 1K/2K/4K 均 ¥0.034'},
       'gpt-image-2-特价': {vendor:'OpenAI', price:0.034, priceType:'次', priceText:'¥0.034/次', desc:'1K/2K/4K 均一价 · 1K/2K/4K 均 ¥0.034'},
 };
+
+    var _MODELS_LS_KEY = 'xinge_image_models_cache_v1';
+    try {
+      var _cachedModels = JSON.parse(localStorage.getItem(_MODELS_LS_KEY) || 'null');
+      if (_cachedModels && Array.isArray(_cachedModels.models) && _cachedModels.models.length) {
+        MODEL_DB = {};
+        _cachedModels.models.forEach(function (m) { if (m && m.name) MODEL_DB[m.name] = m; });
+      }
+    } catch (e) {}
     var DEFAULT_MODEL = 'gpt-image-2.6-sunburst-特价';
     var _isInitializing = true;
     var _saveTimer = null;
@@ -218,6 +227,19 @@ var MODEL_DB = {
       if (!cfg) return;
       modelDesc.textContent = cfg.vendor + ' · ' + cfg.desc + ' · ' + (cfg.priceText || ('¥' + cfg.price + '/' + cfg.priceType));
       if (!_isInitializing) PluginSDK.saveParam('model', name);
+    }
+
+    function applyModels(models, persist) {
+      if (!Array.isArray(models) || !models.length) return;
+      var prev = modelSelect.value;
+      MODEL_DB = {};
+      models.forEach(function (m) { if (m && m.name) MODEL_DB[m.name] = m; });
+      initModelSelect();
+      if (MODEL_DB[prev]) modelSelect.value = prev;
+      updateModelParams();
+      if (persist) {
+        try { localStorage.setItem(_MODELS_LS_KEY, JSON.stringify({models: models})); } catch (e) {}
+      }
     }
 
     function scheduleSave(delay) {
@@ -274,6 +296,11 @@ var MODEL_DB = {
       var dn = params.desktop_notify;
       desktopNotifyChk.checked = dn === undefined ? true :
         (dn !== false && String(dn).toLowerCase() !== '0' && String(dn).toLowerCase() !== 'false');
+      PluginSDK.sendAction('get_models').then(function (data) {
+        if (data && data.ok && Array.isArray(data.models) && data.models.length) {
+          applyModels(data.models, true);
+        }
+      });
       PluginSDK.sendAction('get_announcement');
       setTimeout(function () { PluginSDK.sendAction('check_update'); }, 600);
       _isInitializing = false;
@@ -366,22 +393,7 @@ var MODEL_DB = {
         modelResult.textContent = data ? (data.error || '刷新失败') : '刷新失败';
         return;
       }
-      var prev = modelSelect.value;
-      MODEL_DB = {};
-      (data.models || []).forEach(function (m) {
-        MODEL_DB[m.name] = {
-          api: m.api || m.name,
-          vendor: m.vendor || '站点模型',
-          price: m.price || 0,
-          priceType: m.priceType || m.bill || '次',
-          priceText: m.priceText || '',
-          resolution: m.resolution || '',
-          desc: m.desc || m.note || m.ref || '实时模型'
-        };
-      });
-      initModelSelect();
-      if (MODEL_DB[prev]) modelSelect.value = prev;
-      updateModelParams();
+      applyModels(data.models, true);
       modelResult.className = 'update-result success';
       modelResult.textContent = '已从站内目录同步 ' + data.count + ' 个可用图片模型（普通用户实际售价）' +
         (data.key_filtered ? ' · 已按当前 Key 可用范围过滤' : '') +

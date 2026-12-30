@@ -133,6 +133,44 @@ MODEL_DB = {
 }
 
 DEFAULT_MODEL = 'gpt-image-2.6-sunburst-特价'
+_MODELS_CACHE_FILE = Path(__file__).parent / 'models_cache.json'
+
+
+def _load_models_cache():
+    try:
+        if not _MODELS_CACHE_FILE.exists():
+            return None
+        obj = json.loads(_MODELS_CACHE_FILE.read_text(encoding='utf-8'))
+        rows = obj.get('models') if isinstance(obj, dict) else None
+        if isinstance(rows, list) and rows and all(isinstance(r, dict) and r.get('name') for r in rows):
+            return rows
+    except Exception:
+        pass
+    return None
+
+
+def _save_models_cache(models):
+    try:
+        _MODELS_CACHE_FILE.write_text(
+            json.dumps({'version': _PLUGIN_VERSION,
+                        'updated_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                        'models': models}, ensure_ascii=False, indent=2),
+            encoding='utf-8')
+    except Exception as e:
+        print(f"[{_PLUGIN_ID}] 保存模型缓存失败: {e}")
+
+
+def _restore_models_from_cache():
+    rows = _load_models_cache()
+    if not rows:
+        return
+    MODEL_DB.clear()
+    for row in rows:
+        name = str(row.get('name') or '').strip()
+        if not name:
+            continue
+        MODEL_DB[name] = {k: v for k, v in row.items() if k != 'name'}
+
 
 # 比例 -> size（OpenAI images 格式），同时传 aspect_ratio
 ASPECT_SIZE_MAP = {
@@ -378,6 +416,7 @@ def _log_task_result(ctx, status, image_url=None, local_path=None, error=None, l
 
 
 _init_task_log_db()
+_restore_models_from_cache()
 
 _init = _DEFAULT_PARAMS.copy()
 _init.update(load_plugin_config(_PLUGIN_FILE))
@@ -1171,13 +1210,16 @@ def handle_action(action, data=None):
     elif action == 'get_announcement':
         return {'ok': True, 'content': _BUILTIN_ANNOUNCEMENT}
     elif action == 'get_models':
-        return {'models': [{'name': k, **v} for k, v in MODEL_DB.items()]}
+        return {'ok': True, 'models': [{'name': k, **v} for k, v in MODEL_DB.items()]}
     elif action == 'refresh_models':
         models, err, extra = _fetch_models_from_api()
         if err:
             return {'ok': False, 'error': err}
+        new_count = sum(1 for m in models if m.get('name') not in MODEL_DB)
+        _save_models_cache(models)
+        _restore_models_from_cache()
         return {'ok': True, 'models': models, 'count': len(models),
-                'new_count': sum(1 for m in models if m.get('name') not in MODEL_DB),
+                'new_count': new_count,
                 'source': extra.get('source', 'catalog'),
                 'key_filtered': bool(extra.get('key_filtered'))}
     elif action == 'get_defaults':
