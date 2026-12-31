@@ -531,6 +531,8 @@ def _friendly_api_error(status, body):
         return "NO_RETRY:::余额不足" + ('（' + '，'.join(parts) + '）' if parts else '') + '，请先充值后重试'
     if status == 402:
         return "NO_RETRY:::余额不足，请先充值后重试"
+    if status == 400 and 'images/edits' in low and 'generations' in low:
+        return "NO_RETRY:::参考图参数不兼容（HTTP 400，不扣费）：请更新插件到最新版后重试"
     if status == 400:
         return f"NO_RETRY:::参数错误（HTTP 400，不扣费）: {msg or body[:200]}"
     if status == 403:
@@ -701,9 +703,9 @@ def generate(context):
                 if u:
                     ref_urls.append(u)
             if ref_urls:
-                payload['image'] = ref_urls[0] if len(ref_urls) == 1 else ref_urls
+                # 站点只接受 image_urls；同时传 image 会触发上游误判要求改用不存在的 /v1/images/edits
                 payload['image_urls'] = ref_urls
-                _log(f"图生图参考素材 {len(ref_urls)} 张（已转公网链接）")
+                _log(f"图生图参考素材 {len(ref_urls)} 张（已转公网链接，image_urls）")
 
         if progress_cb:
             progress_cb("提交生图请求")
