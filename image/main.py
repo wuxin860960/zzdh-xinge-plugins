@@ -994,8 +994,22 @@ def _fetch_models_from_catalog():
     cat = resp.json()
     if not cat.get('ok') or not isinstance(cat.get('models'), list):
         raise RuntimeError('模型目录格式无效')
-    rows = [m for m in cat['models']
-            if m.get('kind') == 'image' and m.get('visible') is not False and m.get('on') is not False]
+    flags = cat.get('model_flags') or {}
+    rows = []
+    for m in cat['models']:
+        if m.get('kind') != 'image':
+            continue
+        name = str(m.get('name') or '')
+        flag = flags.get(name) or {}
+        # 站点全局上下架 / model_flags 显式关闭 / 非默认分组，一律不展示
+        if m.get('visible') is False or m.get('on') is False:
+            continue
+        if flag.get('visible') is False or flag.get('on') is False:
+            continue
+        groups = m.get('groups') or ['default']
+        if 'default' not in groups:
+            continue
+        rows.append(m)
     return rows
 
 
@@ -1019,51 +1033,32 @@ def _key_allowed_ids(key, base):
 
 
 def _fetch_models_from_api():
-    """优先实时目录，失败退回 /v1/models + 内置表。返回 (模型行列表, 错误信息, 附加信息)。"""
-    try:
-        rows = _fetch_models_from_catalog()
-        params = _cfg_params() if '_cfg_params' in globals() else get_params()
-        origin, base = _site_origin()
-        allowed = _key_allowed_ids(str(params.get('api_key') or '').strip(), base)
-        key_filtered = False
-        if allowed:
-            hit = [m for m in rows if str(m.get('name')) in allowed]
-            if hit:
-                rows = hit
-                key_filtered = True
-        models = [_catalog_row_to_model(m) for m in rows]
-        if models:
-            return models, None, {'source': 'catalog', 'key_filtered': key_filtered}
-    except Exception:
-        pass
-    # 兜底：旧 /v1/models 过滤
+    """严格按站点目录 + 当前 Key 可见范围拉取；被屏蔽/非默认分组模型绝不展示。
+    返回 (模型行列表, 错误信息, 附加信息)。
+    """
     params = _cfg_params() if '_cfg_params' in globals() else get_params()
     key = str(params.get('api_key') or '').strip()
     _, base = _site_origin()
-    if not key:
-        return None, '实时目录获取失败，且未填写 API Key', {}
+    # 有 Key 时先校验 Key 可见范围；校验失败绝不退回全局目录
+    allowed = _key_allowed_ids(key, base) if key else None
+    if key and allowed is None:
+        return None, '无法校验当前 Key 的可用模型范围，请检查网络或 API Key 后重试', {}
     try:
-        resp = _http_get(
-            base + '/v1/models',
-            headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'},
-            timeout=25,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        rows = data.get('data') if isinstance(data, dict) else data
-        models = []
-        for row in (rows or []):
-            mid = str(row.get('id') if isinstance(row, dict) else row)
-            if mid and _is_image_model(mid):
-                cfg = MODEL_DB.get(mid)
-                if cfg:
-                    models.append({'name': mid, **cfg})
-        if not models:
-            return None, '接口未返回可用图片模型（请检查 Key 的模型分组/范围）', {}
-        return models, None, {'source': 'models_fallback', 'key_filtered': False}
+        rows = _fetch_models_from_catalog()
+        if key:
+            rows = [m for m in rows if str(m.get('name')) in allowed]
+        models = [_catalog_row_to_model(m) for m in rows]
+        if models:
+            return models, None, {'source': 'catalog', 'key_filtered': bool(key)}
+        if key:
+            return None, '当前 Key 无可用image模型（可能已被分组/权限限制）', {}
     except Exception as e:
-        return None, f'拉取模型失败: {e}', {}
-
+        if key:
+            return None, f'拉取模型失败: {e}', {}
+    # 仅未填 Key 时用内置表预览；绝不绕过 Key 权限
+    if key:
+        return None, '当前 Key 无可用image模型', {}
+    return None, '实时目录获取失败，且未填写 API Key', {}
 
 
 def _check_update_available():
