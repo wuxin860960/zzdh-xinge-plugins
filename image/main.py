@@ -120,7 +120,6 @@ _BUILTIN_ANNOUNCEMENT = (
 
 # 图片模型库: 显示名 -> {api, vendor, price, resolution}（价格显示沿用现状）
 MODEL_DB = {
-    'gpt-image-2.6-sunburst-特价': {'api': 'gpt-image-2.6-sunburst-特价', 'vendor': 'OpenAI', 'price': 0.034, 'priceText': '¥0.034/次', 'resolution': '1K/2K/4K 均 ¥0.034'},
     's-gpt-image-2.5-sunburst': {'api': 's-gpt-image-2.5-sunburst', 'vendor': 'OpenAI', 'price': 0.0567, 'priceText': '1K ¥0.0567/次 · 2K / 4K ¥0.068/次', 'resolution': '1K ¥0.0567/次 · 2K / 4K ¥0.068/次'},
     's-gpt-image-2.6-sunburst': {'api': 's-gpt-image-2.6-sunburst', 'vendor': 'OpenAI', 'price': 0.0567, 'priceText': '1K ¥0.0567/次 · 2K / 4K ¥0.068/次', 'resolution': '1K ¥0.0567/次 · 2K / 4K ¥0.068/次'},
     's-gpt-image-2.5-flare': {'api': 's-gpt-image-2.5-flare', 'vendor': 'OpenAI', 'price': 0.0567, 'priceText': '1K ¥0.0567/次 · 2K / 4K ¥0.068/次', 'resolution': '1K ¥0.0567/次 · 2K / 4K ¥0.068/次'},
@@ -132,7 +131,9 @@ MODEL_DB = {
     'gpt-image-2-特价': {'api': 'gpt-image-2-特价', 'vendor': 'OpenAI', 'price': 0.034, 'priceText': '¥0.034/次', 'resolution': '1K/2K/4K 均 ¥0.034'},
 }
 
-DEFAULT_MODEL = 'gpt-image-2.6-sunburst-特价'
+DEFAULT_MODEL = 'gpt-image-2.6-flare-特价'
+_DELISTED_MODELS = set(['gpt-image-2.6-sunburst-特价'])
+_BUILTIN_MODEL_DB = MODEL_DB.copy()
 _MODELS_CACHE_FILE = Path(__file__).parent / 'models_cache.json'
 
 
@@ -169,7 +170,52 @@ def _restore_models_from_cache():
         name = str(row.get('name') or '').strip()
         if not name:
             continue
+        if name in _DELISTED_MODELS:
+            continue
         MODEL_DB[name] = {k: v for k, v in row.items() if k != 'name'}
+    if not MODEL_DB:
+        MODEL_DB.update(_BUILTIN_MODEL_DB)
+    _sync_default_model()
+    if DEFAULT_MODEL not in MODEL_DB:
+        MODEL_DB.update({k: v for k, v in _BUILTIN_MODEL_DB.items()})
+        _sync_default_model()
+
+
+_DEFAULT_MODEL_CANDIDATES = ('gpt-image-2.6-flare-特价', 's-gpt-image-2.6-flare', 's-gpt-image-2')
+
+
+def _pick_default_model():
+    for cand in _DEFAULT_MODEL_CANDIDATES:
+        if cand in MODEL_DB and cand not in _DELISTED_MODELS:
+            return cand
+    for cand in _DEFAULT_MODEL_CANDIDATES:
+        if cand in _BUILTIN_MODEL_DB:
+            return cand
+    return next((k for k in MODEL_DB if k not in _DELISTED_MODELS), '')
+
+
+def _sync_default_model():
+    global DEFAULT_MODEL
+    if DEFAULT_MODEL in _DELISTED_MODELS or DEFAULT_MODEL not in MODEL_DB:
+        DEFAULT_MODEL = _pick_default_model()
+    return DEFAULT_MODEL
+
+
+def _fix_config_model():
+    """配置里残留已下架模型时自动校正为当前可用模型并写盘。"""
+    try:
+        cfg_now = load_plugin_config(_PLUGIN_FILE)
+        cur = str(cfg_now.get('model') or '').strip()
+        if cur and (cur not in MODEL_DB or cur in _DELISTED_MODELS):
+            new = _sync_default_model()
+            if new:
+                update_plugin_param(_PLUGIN_FILE, 'model', new)
+                print(f"[XinGeimage] 配置中的已下架模型 {cur} 已自动校正为 {new}")
+                return new
+    except Exception as e:
+        print(f"[XinGeimage] 校正模型配置失败: {e}")
+    return None
+
 
 
 # 比例 -> size（OpenAI images 格式），同时传 aspect_ratio
@@ -417,6 +463,8 @@ def _log_task_result(ctx, status, image_url=None, local_path=None, error=None, l
 
 _init_task_log_db()
 _restore_models_from_cache()
+_fix_config_model()
+_DEFAULT_PARAMS['model'] = DEFAULT_MODEL
 
 _init = _DEFAULT_PARAMS.copy()
 _init.update(load_plugin_config(_PLUGIN_FILE))
@@ -638,8 +686,9 @@ def generate(context):
         raise Exception("PLUGIN_ERROR:::API Key 未设置，请在插件设置中填写 XinGeAPI 密钥（sk-xinge-...）")
 
     base_url = _normalize_base_url(params.get('base_url'))
-    model_name = str(params.get('model') or DEFAULT_MODEL).strip()
-    if model_name not in MODEL_DB:
+    model_name = str(params.get('model') or '').strip()
+    if model_name not in MODEL_DB or model_name in _DELISTED_MODELS:
+        _fix_config_model()
         model_name = DEFAULT_MODEL
     api_model = MODEL_DB[model_name]['api']
 
@@ -1220,7 +1269,9 @@ def handle_action(action, data=None):
         new_count = sum(1 for m in models if m.get('name') not in MODEL_DB)
         _save_models_cache(models)
         _restore_models_from_cache()
-        return {'ok': True, 'models': models, 'count': len(models),
+        _fix_config_model()
+        _DEFAULT_PARAMS['model'] = DEFAULT_MODEL
+        return {'ok': True, 'models': models, 'count': len(models), 'default_model': DEFAULT_MODEL,
                 'new_count': new_count,
                 'source': extra.get('source', 'catalog'),
                 'key_filtered': bool(extra.get('key_filtered'))}

@@ -151,33 +151,27 @@
   <script>
     // 31 个视频模型：res=清晰度, maxS=最长秒, defS=默认秒, bill=计费, ref=参考素材（价格沿用现状）
 var MODEL_DB = {
-      'Seedance2.6-1005-flash': {vendor:'Seedance',price:4.12,bill:'条',priceText:'¥4.12/条',res:['720P'],maxS:30,defS:5,ref:'10图5音频',note:''},
-      'xinghe2.0-1.2': {vendor:'Seedance',price:1.3596,bill:'条',priceText:'¥1.3596/条',res:['720P'],maxS:15,defS:5,ref:'9图',note:''},
       'Minimax-H3': {vendor:'MiniMax',price:0.0793,bill:'秒',priceText:'¥0.0793/秒',res:['768P'],maxS:15,defS:5,ref:'9图3音频',note:'参考素材≤50M'},
       'HappyWan-Prime': {vendor:'Wan',price:0.2266,bill:'秒',priceText:'¥0.2266–0.6798/秒',res:['480P', '720P', '1080P'],maxS:45,defS:5,ref:'50图10音10视',note:'3种分辨率'},
       's-2.0-t-720p': {vendor:'Seedance',price:3.399,bill:'条',priceText:'¥3.399/条',res:['720P'],maxS:15,defS:5,ref:'9图',note:''},
-      'xinghe-2.5-5Y': {vendor:'Seedance',price:5.665,bill:'条',priceText:'¥5.665/条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
       'Seedance2.5-5Y': {vendor:'Seedance',price:5.665,bill:'条',priceText:'¥5.665/条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
       'sd-2.5-480p': {vendor:'Seedance',price:0.2493,bill:'秒',priceText:'¥0.2493/秒',res:['480P'],maxS:30,defS:5,ref:'30图',note:''},
       'HappyWan-new': {vendor:'Wan',price:0.17,bill:'秒',priceText:'¥0.17–0.5099/秒',res:['480P', '720P', '1080P'],maxS:45,defS:5,ref:'50图10音频',note:'多分辨率'},
-      'kf-HappyWan': {vendor:'Wan',price:0.2266,bill:'秒',priceText:'¥0.2266–0.5099/秒',res:['720P', '480P', '1080P'],maxS:45,defS:5,ref:'50图10音10视',note:'官版'},
       'seedance-2.5-flash-480p': {vendor:'Seedance',price:0.17,bill:'秒',priceText:'¥0.17/秒',res:['480P'],maxS:30,defS:5,ref:'10图5音频',note:''},
       '2.0mini-t-720p': {vendor:'Seedance',price:1.4729,bill:'条',priceText:'¥1.4729/条',res:['720P'],maxS:15,defS:5,ref:'9图',note:''},
       'seedance-2.5-flash-720p': {vendor:'Seedance',price:0.3172,bill:'秒',priceText:'¥0.3172/秒',res:['720P'],maxS:30,defS:5,ref:'30图10音频',note:''},
       'Sseedance-2.6': {vendor:'Seedance',price:0.4532,bill:'秒',priceText:'¥0.4532/秒',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
       'seedance-2.5-YZ': {vendor:'Seedance',price:0.4079,bill:'秒',priceText:'¥0.4079/秒',res:['720P'],maxS:30,defS:5,ref:'多图参考',note:''},
-      'Seedance2.5-FLS': {vendor:'Seedance',price:5.0985,bill:'条',priceText:'¥5.0985/条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
       'ml-2.5-t-720p': {vendor:'Seedance',price:6.798,bill:'条',priceText:'¥6.798/条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
       'dr-2.5-m-720p': {vendor:'Seedance',price:0.4532,bill:'秒',priceText:'¥0.4532/秒',res:['720P'],maxS:30,defS:5,ref:'30图',note:''},
       'Seedance2.5-480': {vendor:'Seedance',price:4.532,bill:'条',priceText:'¥4.532/条',res:['480P'],maxS:30,defS:5,ref:'30图10音频',note:''},
       'Minimax-H3-new': {vendor:'MiniMax',price:0.0567,bill:'秒',priceText:'¥0.0567/秒',res:['480P', '608P', '768P', '896P', '1088P', '1280P', '1440P'],maxS:15,defS:5,ref:'9图3音频',note:'多分辨率'},
       'xinyao-2.0-720p-TJ': {vendor:'Seedance',price:0.2266,bill:'秒',priceText:'¥0.2266/秒',res:['720P'],maxS:15,defS:5,ref:'9图3音频',note:'不卡脸'},
       'j-2.5-720': {vendor:'Seedance',price:5.665,bill:'条',priceText:'¥5.665/条',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
-      'Seedance2.0-fast2': {vendor:'Seedance',price:1.133,bill:'条',priceText:'¥1.133/条',res:['720P'],maxS:15,defS:5,ref:'9图',note:''},
-      'Seedance2.5-flash-C': {vendor:'Seedance',price:3.9655,bill:'条',priceText:'¥3.9655/条',res:['720P'],maxS:30,defS:5,ref:'10图5音5视',note:''},
       'mj-2.5-m1-720p': {vendor:'Seedance',price:0.4532,bill:'秒',priceText:'¥0.4532/秒',res:['720P'],maxS:30,defS:5,ref:'30图10音频',note:'不卡脸'},
       'mj-2.6-m': {vendor:'Seedance',price:0.4532,bill:'秒',priceText:'¥0.4532/秒',res:['720P'],maxS:30,defS:5,ref:'30图10音10视',note:''},
       'sd-2.5-flash-480p': {vendor:'Seedance',price:0.1586,bill:'秒',priceText:'¥0.1586/秒',res:['480P'],maxS:30,defS:5,ref:'30图10音频',note:''},
+      'Seedance2.0-mini-C': {vendor:'Seedance',price:0.618,bill:'条',priceText:'¥0.618/条',res:['720P'],maxS:15,defS:5,ref:'9图，0.6元/条',note:''},
 };
 
     var _MODELS_LS_KEY = 'xinge_video_models_cache_v1';
@@ -188,7 +182,7 @@ var MODEL_DB = {
         _cachedModels.models.forEach(function (m) { if (m && m.name) MODEL_DB[m.name] = m; });
       }
     } catch (e) {}
-    var DEFAULT_MODEL = 'Seedance2.6-1005-flash';
+    var DEFAULT_MODEL = 'Seedance2.0-mini-C';
     var _isInitializing = true;
     var _saveTimer = null;
 
@@ -224,6 +218,7 @@ var MODEL_DB = {
         opt.textContent = name + '  ' + (cfg.priceText || ('¥' + cfg.price + '/' + cfg.bill));
         modelSelect.appendChild(opt);
       });
+      if (!MODEL_DB[DEFAULT_MODEL]) DEFAULT_MODEL = Object.keys(MODEL_DB)[0] || '';
       modelSelect.value = DEFAULT_MODEL;
       onModelChange();
     }
@@ -260,6 +255,7 @@ var MODEL_DB = {
       models.forEach(function (m) { if (m && m.name) MODEL_DB[m.name] = m; });
       initModelSelect();
       if (MODEL_DB[prev]) modelSelect.value = prev;
+      else if (prev) { try { PluginSDK.saveParam('model', modelSelect.value); } catch (e) {} }
       onModelChange();
       if (persist) {
         try { localStorage.setItem(_MODELS_LS_KEY, JSON.stringify({models: models})); } catch (e) {}
@@ -314,6 +310,7 @@ var MODEL_DB = {
       if (params.api_key) apiKeyInput.value = params.api_key;
       if (params.base_url) setSelectValue(baseUrlSelect, params.base_url);
       if (params.model && MODEL_DB[params.model]) modelSelect.value = params.model;
+      else if (params.model) { try { PluginSDK.saveParam('model', modelSelect.value); } catch (e) {} }
       onModelChange();
       setSelectValue(resSelect, params.resolution || resSelect.value);
       if (params.seconds) setSelectValue(secondsSelect, params.seconds);

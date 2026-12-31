@@ -163,7 +163,6 @@
   <script src="../../../plugin-sdk.js"></script>
   <script>
 var MODEL_DB = {
-      'gpt-image-2.6-sunburst-特价': {vendor:'OpenAI', price:0.034, priceType:'次', priceText:'¥0.034/次', desc:'1K/2K/4K 均一价 · 1K/2K/4K 均 ¥0.034'},
       's-gpt-image-2.5-sunburst': {vendor:'OpenAI', price:0.0567, priceType:'次', priceText:'1K ¥0.0567/次 · 2K / 4K ¥0.068/次', desc:'原生图片 · 1K ¥0.0567/次 · 2K / 4K ¥0.068/次'},
       's-gpt-image-2.6-sunburst': {vendor:'OpenAI', price:0.0567, priceType:'次', priceText:'1K ¥0.0567/次 · 2K / 4K ¥0.068/次', desc:'原生图片 · 1K ¥0.0567/次 · 2K / 4K ¥0.068/次'},
       's-gpt-image-2.5-flare': {vendor:'OpenAI', price:0.0567, priceType:'次', priceText:'1K ¥0.0567/次 · 2K / 4K ¥0.068/次', desc:'原生图片 · 1K ¥0.0567/次 · 2K / 4K ¥0.068/次'},
@@ -183,7 +182,7 @@ var MODEL_DB = {
         _cachedModels.models.forEach(function (m) { if (m && m.name) MODEL_DB[m.name] = m; });
       }
     } catch (e) {}
-    var DEFAULT_MODEL = 'gpt-image-2.6-sunburst-特价';
+    var DEFAULT_MODEL = 'gpt-image-2.6-flare-特价';
     var _isInitializing = true;
     var _saveTimer = null;
 
@@ -217,6 +216,7 @@ var MODEL_DB = {
         opt.textContent = name + '  ' + (cfg.priceText || ('¥' + cfg.price + '/' + cfg.priceType));
         modelSelect.appendChild(opt);
       });
+      if (!MODEL_DB[DEFAULT_MODEL]) DEFAULT_MODEL = Object.keys(MODEL_DB)[0] || '';
       modelSelect.value = DEFAULT_MODEL;
       updateModelParams();
     }
@@ -236,6 +236,7 @@ var MODEL_DB = {
       models.forEach(function (m) { if (m && m.name) MODEL_DB[m.name] = m; });
       initModelSelect();
       if (MODEL_DB[prev]) modelSelect.value = prev;
+      else if (prev) { try { PluginSDK.saveParam('model', modelSelect.value); } catch (e) {} }
       updateModelParams();
       if (persist) {
         try { localStorage.setItem(_MODELS_LS_KEY, JSON.stringify({models: models})); } catch (e) {}
@@ -286,6 +287,7 @@ var MODEL_DB = {
       if (params.api_key) apiKeyInput.value = params.api_key;
       if (params.base_url) setSelectValue(baseUrlSelect, params.base_url);
       if (params.model && MODEL_DB[params.model]) modelSelect.value = params.model;
+      else if (params.model) { try { PluginSDK.saveParam('model', modelSelect.value); } catch (e) {} }
       setSelectValue(aspectSelect, params.aspect_ratio || '16:9');
       if (params.output_resolution) resSelect.value = params.output_resolution;
       if (params.use_reference !== undefined) useRefCheck.checked = String(params.use_reference).toLowerCase() !== 'false';

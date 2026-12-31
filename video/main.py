@@ -117,36 +117,32 @@ _BUILTIN_ANNOUNCEMENT = (
 # 视频模型库: 显示名 -> 参数（价格显示沿用现状）
 # res: 支持的清晰度; maxS: 最长秒数; bill: 计费描述; ref: 参考素材能力
 MODEL_DB = {
-    'Seedance2.6-1005-flash': {'api':'Seedance2.6-1005-flash', 'vendor':'Seedance', 'price':4.12, 'bill':'条', 'priceText':'¥4.12/条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'10图5音频', 'note':''},
-    'xinghe2.0-1.2': {'api':'xinghe2.0-1.2', 'vendor':'Seedance', 'price':1.3596, 'bill':'条', 'priceText':'¥1.3596/条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':''},
     'Minimax-H3': {'api':'Minimax-H3', 'vendor':'MiniMax', 'price':0.0793, 'bill':'秒', 'priceText':'¥0.0793/秒', 'res':['768P'], 'defRes':'768P', 'maxS':15, 'defS':5, 'ref':'9图3音频', 'note':'参考素材≤50M'},
     'HappyWan-Prime': {'api':'HappyWan-Prime', 'vendor':'Wan', 'price':0.2266, 'bill':'秒', 'priceText':'¥0.2266–0.6798/秒', 'res':['480P', '720P', '1080P'], 'defRes':'720P', 'maxS':45, 'defS':5, 'ref':'50图10音10视', 'note':'3种分辨率'},
     's-2.0-t-720p': {'api':'s-2.0-t-720p', 'vendor':'Seedance', 'price':3.399, 'bill':'条', 'priceText':'¥3.399/条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':''},
-    'xinghe-2.5-5Y': {'api':'xinghe-2.5-5Y', 'vendor':'Seedance', 'price':5.665, 'bill':'条', 'priceText':'¥5.665/条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
     'Seedance2.5-5Y': {'api':'Seedance2.5-5Y', 'vendor':'Seedance', 'price':5.665, 'bill':'条', 'priceText':'¥5.665/条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
     'sd-2.5-480p': {'api':'sd-2.5-480p', 'vendor':'Seedance', 'price':0.2493, 'bill':'秒', 'priceText':'¥0.2493/秒', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'30图', 'note':''},
     'HappyWan-new': {'api':'HappyWan-new', 'vendor':'Wan', 'price':0.17, 'bill':'秒', 'priceText':'¥0.17–0.5099/秒', 'res':['480P', '720P', '1080P'], 'defRes':'720P', 'maxS':45, 'defS':5, 'ref':'50图10音频', 'note':'多分辨率'},
-    'kf-HappyWan': {'api':'kf-HappyWan', 'vendor':'Wan', 'price':0.2266, 'bill':'秒', 'priceText':'¥0.2266–0.5099/秒', 'res':['720P', '480P', '1080P'], 'defRes':'720P', 'maxS':45, 'defS':5, 'ref':'50图10音10视', 'note':'官版'},
     'seedance-2.5-flash-480p': {'api':'seedance-2.5-flash-480p', 'vendor':'Seedance', 'price':0.17, 'bill':'秒', 'priceText':'¥0.17/秒', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'10图5音频', 'note':''},
     '2.0mini-t-720p': {'api':'2.0mini-t-720p', 'vendor':'Seedance', 'price':1.4729, 'bill':'条', 'priceText':'¥1.4729/条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':''},
     'seedance-2.5-flash-720p': {'api':'seedance-2.5-flash-720p', 'vendor':'Seedance', 'price':0.3172, 'bill':'秒', 'priceText':'¥0.3172/秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':''},
     'Sseedance-2.6': {'api':'Sseedance-2.6', 'vendor':'Seedance', 'price':0.4532, 'bill':'秒', 'priceText':'¥0.4532/秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
     'seedance-2.5-YZ': {'api':'seedance-2.5-YZ', 'vendor':'Seedance', 'price':0.4079, 'bill':'秒', 'priceText':'¥0.4079/秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'多图参考', 'note':''},
-    'Seedance2.5-FLS': {'api':'Seedance2.5-FLS', 'vendor':'Seedance', 'price':5.0985, 'bill':'条', 'priceText':'¥5.0985/条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
     'ml-2.5-t-720p': {'api':'ml-2.5-t-720p', 'vendor':'Seedance', 'price':6.798, 'bill':'条', 'priceText':'¥6.798/条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
     'dr-2.5-m-720p': {'api':'dr-2.5-m-720p', 'vendor':'Seedance', 'price':0.4532, 'bill':'秒', 'priceText':'¥0.4532/秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图', 'note':''},
     'Seedance2.5-480': {'api':'Seedance2.5-480', 'vendor':'Seedance', 'price':4.532, 'bill':'条', 'priceText':'¥4.532/条', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':''},
     'Minimax-H3-new': {'api':'Minimax-H3-new', 'vendor':'MiniMax', 'price':0.0567, 'bill':'秒', 'priceText':'¥0.0567/秒', 'res':['480P', '608P', '768P', '896P', '1088P', '1280P', '1440P'], 'defRes':'480P', 'maxS':15, 'defS':5, 'ref':'9图3音频', 'note':'多分辨率'},
     'xinyao-2.0-720p-TJ': {'api':'xinyao-2.0-720p-TJ', 'vendor':'Seedance', 'price':0.2266, 'bill':'秒', 'priceText':'¥0.2266/秒', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图3音频', 'note':'不卡脸'},
     'j-2.5-720': {'api':'j-2.5-720', 'vendor':'Seedance', 'price':5.665, 'bill':'条', 'priceText':'¥5.665/条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
-    'Seedance2.0-fast2': {'api':'Seedance2.0-fast2', 'vendor':'Seedance', 'price':1.133, 'bill':'条', 'priceText':'¥1.133/条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图', 'note':''},
-    'Seedance2.5-flash-C': {'api':'Seedance2.5-flash-C', 'vendor':'Seedance', 'price':3.9655, 'bill':'条', 'priceText':'¥3.9655/条', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'10图5音5视', 'note':''},
     'mj-2.5-m1-720p': {'api':'mj-2.5-m1-720p', 'vendor':'Seedance', 'price':0.4532, 'bill':'秒', 'priceText':'¥0.4532/秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':'不卡脸'},
     'mj-2.6-m': {'api':'mj-2.6-m', 'vendor':'Seedance', 'price':0.4532, 'bill':'秒', 'priceText':'¥0.4532/秒', 'res':['720P'], 'defRes':'720P', 'maxS':30, 'defS':5, 'ref':'30图10音10视', 'note':''},
     'sd-2.5-flash-480p': {'api':'sd-2.5-flash-480p', 'vendor':'Seedance', 'price':0.1586, 'bill':'秒', 'priceText':'¥0.1586/秒', 'res':['480P'], 'defRes':'480P', 'maxS':30, 'defS':5, 'ref':'30图10音频', 'note':''},
+    'Seedance2.0-mini-C': {'api':'Seedance2.0-mini-C', 'vendor':'Seedance', 'price':0.618, 'bill':'条', 'priceText':'¥0.618/条', 'res':['720P'], 'defRes':'720P', 'maxS':15, 'defS':5, 'ref':'9图，0.6元/条', 'note':''},
 }
 
-DEFAULT_MODEL = 'Seedance2.6-1005-flash'
+DEFAULT_MODEL = 'Seedance2.0-mini-C'
+_DELISTED_MODELS = set(['Seedance2.6-1005-flash', 'Seedance2.0-fast2', 'Seedance2.5-FLS', 'Seedance2.5-flash-C', 'kf-HappyWan', 'xinghe-2.5-5Y', 'xinghe2.0-1.2'])
+_BUILTIN_MODEL_DB = MODEL_DB.copy()
 _MODELS_CACHE_FILE = Path(__file__).parent / 'models_cache.json'
 
 
@@ -183,7 +179,52 @@ def _restore_models_from_cache():
         name = str(row.get('name') or '').strip()
         if not name:
             continue
+        if name in _DELISTED_MODELS:
+            continue
         MODEL_DB[name] = {k: v for k, v in row.items() if k != 'name'}
+    if not MODEL_DB:
+        MODEL_DB.update(_BUILTIN_MODEL_DB)
+    _sync_default_model()
+    if DEFAULT_MODEL not in MODEL_DB:
+        MODEL_DB.update({k: v for k, v in _BUILTIN_MODEL_DB.items()})
+        _sync_default_model()
+
+
+_DEFAULT_MODEL_CANDIDATES = ('Seedance2.0-mini-C', 'Seedance-2.6-720-flash', 'dr-2.5-m-720p')
+
+
+def _pick_default_model():
+    for cand in _DEFAULT_MODEL_CANDIDATES:
+        if cand in MODEL_DB and cand not in _DELISTED_MODELS:
+            return cand
+    for cand in _DEFAULT_MODEL_CANDIDATES:
+        if cand in _BUILTIN_MODEL_DB:
+            return cand
+    return next((k for k in MODEL_DB if k not in _DELISTED_MODELS), '')
+
+
+def _sync_default_model():
+    global DEFAULT_MODEL
+    if DEFAULT_MODEL in _DELISTED_MODELS or DEFAULT_MODEL not in MODEL_DB:
+        DEFAULT_MODEL = _pick_default_model()
+    return DEFAULT_MODEL
+
+
+def _fix_config_model():
+    """配置里残留已下架模型时自动校正为当前可用模型并写盘。"""
+    try:
+        cfg_now = load_plugin_config(_PLUGIN_FILE)
+        cur = str(cfg_now.get('model') or '').strip()
+        if cur and (cur not in MODEL_DB or cur in _DELISTED_MODELS):
+            new = _sync_default_model()
+            if new:
+                update_plugin_param(_PLUGIN_FILE, 'model', new)
+                print(f"[XinGevideo] 配置中的已下架模型 {cur} 已自动校正为 {new}")
+                return new
+    except Exception as e:
+        print(f"[XinGevideo] 校正模型配置失败: {e}")
+    return None
+
 
 
 _DEFAULT_PARAMS = {
@@ -428,6 +469,8 @@ def _log_task_result(ctx, status, task_id=None, video_url=None, local_path=None,
 
 _init_task_log_db()
 _restore_models_from_cache()
+_fix_config_model()
+_DEFAULT_PARAMS['model'] = DEFAULT_MODEL
 
 _init = _DEFAULT_PARAMS.copy()
 _init.update(load_plugin_config(_PLUGIN_FILE))
@@ -691,8 +734,9 @@ def generate(context):
         raise Exception("PLUGIN_ERROR:::API Key 未设置，请在插件设置中填写 XinGeAPI 密钥（sk-xinge-...）")
 
     base_url = _normalize_base_url(params.get('base_url'))
-    model_name = str(params.get('model') or DEFAULT_MODEL).strip()
-    if model_name not in MODEL_DB:
+    model_name = str(params.get('model') or '').strip()
+    if model_name not in MODEL_DB or model_name in _DELISTED_MODELS:
+        _fix_config_model()
         model_name = DEFAULT_MODEL
     mc = MODEL_DB[model_name]
     api_model = mc['api']
@@ -1343,7 +1387,9 @@ def handle_action(action, data=None):
         new_count = sum(1 for m in models if m.get('name') not in MODEL_DB)
         _save_models_cache(models)
         _restore_models_from_cache()
-        return {'ok': True, 'models': models, 'count': len(models),
+        _fix_config_model()
+        _DEFAULT_PARAMS['model'] = DEFAULT_MODEL
+        return {'ok': True, 'models': models, 'count': len(models), 'default_model': DEFAULT_MODEL,
                 'new_count': new_count,
                 'source': extra.get('source', 'catalog'),
                 'key_filtered': bool(extra.get('key_filtered'))}
