@@ -65,7 +65,7 @@ def _http_post(url, **kwargs):
     return _http_call('POST', url, **kwargs)
 
 _PLUGIN_FILE = __file__
-_PLUGIN_VERSION = "2.1.8"
+_PLUGIN_VERSION = "2.1.9"
 _PLUGIN_ID = "video"
 
 # sys.path: 兼容 _internal 目录结构导入 plugin_utils
